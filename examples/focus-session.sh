@@ -1,8 +1,9 @@
 #!/usr/bin/env sh
 # Example Hardpoint `actions.agent_press` helper.
 #
-# Pressing a lit agent key focuses the matching tmux pane and raises your
-# terminal window without injecting keystrokes or submitting an answer.
+# Pressing a lit agent key focuses the matching tmux pane (preferring the
+# currently attached tmux session) and raises your terminal window without
+# injecting keystrokes or submitting an answer.
 # Pressing a device-watch alert key posts a desktop notification with the
 # alert summary.
 #
@@ -14,10 +15,26 @@
 
 set -eu
 
+# Login services (launchd/systemd) run with a minimal PATH; include Homebrew/local bins.
+PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+export PATH
+
+# Debounce rapid repeats (e.g. holding a key) so concurrent presses cannot pile up.
+stamp="${XDG_STATE_HOME:-$HOME/.local/state}/hardpoint/focus.stamp"
+now="$(date +%s)"
+if [ -f "$stamp" ]; then
+    prev="$(cat "$stamp" 2>/dev/null || echo 0)"
+    if [ "$prev" = "$now" ]; then
+        exit 0
+    fi
+fi
+mkdir -p "$(dirname "$stamp")" 2>/dev/null || true
+printf '%s\n' "$now" > "$stamp" 2>/dev/null || true
+
 notify() {
     # Pass text via argv so arbitrary titles cannot break AppleScript quoting.
     if command -v osascript >/dev/null 2>&1; then
-        osascript - "$1" "$2" <<'APPLESCRIPT' >/dev/null 2>&1 || true
+        osascript - "$1" "$2" <<'APPLESCRIPT' >/dev/null 2>&1 &
 on run argv
     display notification (item 2 of argv) with title (item 1 of argv)
 end run
@@ -37,21 +54,37 @@ fi
 
 focused=""
 if [ -n "$dir" ] && command -v tmux >/dev/null 2>&1; then
-    # Prefer a pane in the exact directory running an agent/node/opencode process,
-    # then any pane in that directory.
+    client_info=$(tmux list-clients -F '#{client_tty}|#{session_name}' 2>/dev/null | head -n 1 || true)
+    client="${client_info%%|*}"
+    active_session="${client_info#*|}"
+    [ "$active_session" = "$client_info" ] && active_session=""
+
+    # Prefer a matching agent pane in the currently attached tmux session first,
+    # then any matching agent pane, then any pane in that directory.
     pane=$(
-        tmux list-panes -a -F '#{session_name}:#{window_index}.#{pane_index}	#{pane_current_command}	#{pane_current_path}' 2>/dev/null \
-        | awk -F '\t' -v dir="$dir" '
-            $3 == dir && ($2 ~ /opencode|claude|codex|node/) { print $1; found=1; exit }
-            $3 == dir && !fallback { fallback=$1 }
-            END { if (!found && fallback) print fallback }
+        tmux list-panes -a -F '#{session_name}|#{session_name}:#{window_index}.#{pane_index}|#{pane_current_command}|#{pane_current_path}' 2>/dev/null \
+        | awk -F '|' -v dir="$dir" -v cur="$active_session" '
+            $4 != dir { next }
+            {
+                is_agent = ($3 ~ /opencode|claude|codex|node/)
+                is_cur = (cur != "" && $1 == cur)
+                if (is_cur && is_agent) { p1 = $2; exit }
+                if (is_cur && !p2) { p2 = $2 }
+                if (is_agent && !p3) { p3 = $2 }
+                if (!p4) { p4 = $2 }
+            }
+            END {
+                if (p1) print p1
+                else if (p2) print p2
+                else if (p3) print p3
+                else if (p4) print p4
+            }
         '
     )
     if [ -n "$pane" ]; then
         target_session="${pane%%:*}"
         target_window="${pane%.*}"
-        client=$(tmux list-clients -F '#{client_tty}' 2>/dev/null | head -n 1 || true)
-        if [ -n "$client" ]; then
+        if [ -n "$client" ] && [ "$target_session" != "$active_session" ]; then
             tmux switch-client -c "$client" -t "$target_session" 2>/dev/null || true
         fi
         tmux select-window -t "$target_window" 2>/dev/null || true
@@ -60,8 +93,8 @@ if [ -n "$dir" ] && command -v tmux >/dev/null 2>&1; then
     fi
 fi
 
-# Raise the configured terminal (or the first running common terminal on macOS).
-if command -v osascript >/dev/null 2>&1; then
+# Raise the configured terminal via `open -a` (fast, needs no AppleEvents/Automation permission).
+if command -v open >/dev/null 2>&1; then
     term="${HARDPOINT_TERMINAL:-}"
     if [ -z "$term" ]; then
         for candidate in Alacritty Ghostty WezTerm iTerm2 Terminal; do
@@ -72,11 +105,7 @@ if command -v osascript >/dev/null 2>&1; then
         done
     fi
     if [ -n "$term" ]; then
-        osascript - "$term" <<'APPLESCRIPT' >/dev/null 2>&1 || true
-on run argv
-    tell application (item 1 of argv) to activate
-end run
-APPLESCRIPT
+        open -a "$term" >/dev/null 2>&1 || true
     fi
 fi
 

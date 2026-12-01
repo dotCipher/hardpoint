@@ -5,6 +5,9 @@
 
 set -eu
 
+PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+export PATH
+
 bin="${HARDPOINT_BIN:-$HOME/.local/bin/hardpoint}"
 if [ ! -x "$bin" ]; then
     bin="$(command -v hardpoint || true)"

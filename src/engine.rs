@@ -55,6 +55,8 @@ pub struct Engine {
 
 /// How long a pressed slot flashes to confirm the press was received.
 const PRESS_FLASH: Duration = Duration::from_millis(350);
+/// Ignore repeat presses on the same slot within this window (e.g. holding a key).
+const PRESS_COOLDOWN: Duration = Duration::from_millis(500);
 
 impl Engine {
     pub fn new(cfg: Config, board: Board) -> Engine {
@@ -267,6 +269,9 @@ impl Engine {
     }
 
     pub fn press(&mut self, key: u8, now: Instant) -> Option<Action> {
+        if self.pressed.is_some_and(|(k, at)| k == key && now.saturating_duration_since(at) < PRESS_COOLDOWN) {
+            return None;
+        }
         let i = self.cfg.slots.iter().position(|s| s.key == key && s.pressable)?;
         let slot = self.cfg.slots[i].clone();
         match slot.kind {
@@ -536,5 +541,17 @@ mod tests {
         assert!(e.frame(now, 12, 0).is_none(), "layer 0 still releases when idle");
         let frame = e.frame(now, 12, 1).expect("configured non-zero layer tints the board");
         assert_eq!(frame[led(&e, 15) as usize], Rgb::new(0x08, 0x20, 0x40).scale(0.8));
+    }
+
+    #[test]
+    fn rapid_presses_on_the_same_slot_are_debounced() {
+        let mut cfg = Config::parse(EXAMPLE).unwrap();
+        cfg.actions.agent_press = "true".into();
+        let mut e = Engine::new(cfg, test_board());
+        let now = Instant::now();
+        e.apply(update("a", AgentState::Running), now);
+        assert!(e.press(36, now).is_some());
+        assert!(e.press(36, now + Duration::from_millis(100)).is_none(), "repeat inside cooldown is ignored");
+        assert!(e.press(36, now + Duration::from_millis(600)).is_some(), "a later deliberate press runs again");
     }
 }

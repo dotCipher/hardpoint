@@ -43,14 +43,55 @@ APPLESCRIPT
 }
 
 source_name="${HARDPOINT_SOURCE:-hardpoint}"
-title="${HARDPOINT_TITLE:-${HARDPOINT_SESSION:-session}}"
+session_id="${HARDPOINT_SESSION:-}"
+title="${HARDPOINT_TITLE:-}"
 state="${HARDPOINT_STATE:-}"
 dir="${HARDPOINT_DIRECTORY:-}"
 
 if [ "$source_name" = "hardpoint" ] || [ "$state" = "alert" ]; then
-    notify "Hardpoint alert" "$title"
+    notify "Hardpoint alert" "${title:-${session_id:-alert}}"
     exit 0
 fi
+
+# Fallback: if OpenCode's directory/title was missing at event time (e.g. a
+# brand-new session or subagent), resolve it from OpenCode's local API and
+# walk parentID to the top-level session.
+if [ "$source_name" = "opencode" ] && [ -n "$session_id" ] && { [ -z "$dir" ] || [ -z "$title" ]; } && command -v python3 >/dev/null 2>&1; then
+    resolved=$(python3 - "$session_id" <<'PY' 2>/dev/null || true
+import base64, json, os, pathlib, sys, urllib.request
+sid = sys.argv[1]
+svc_path = pathlib.Path(os.environ.get("XDG_STATE_HOME") or pathlib.Path.home() / ".local/state") / "opencode/service.json"
+svc = json.loads(svc_path.read_text())
+url = svc.get("url", "").rstrip("/")
+if not (url.startswith("http://127.0.0.1") or url.startswith("http://localhost") or url.startswith("http://[::1]")):
+    sys.exit(0)
+auth = base64.b64encode(f"opencode:{svc.get('password', '')}".encode()).decode()
+def fetch(s):
+    req = urllib.request.Request(f"{url}/api/session/{s}", headers={"Authorization": f"Basic {auth}"})
+    return json.loads(urllib.request.urlopen(req, timeout=2).read()).get("data", {})
+d = fetch(sid)
+seen = {sid}
+while d.get("parentID") and d["parentID"] not in seen:
+    seen.add(d["parentID"])
+    parent = fetch(d["parentID"])
+    if parent:
+        d = parent
+    else:
+        break
+t = (d.get("title") or "").replace("|", " ").replace("\n", " ")
+p = (d.get("location", {}).get("directory") or "").replace("|", "").replace("\n", "")
+print(f"{t}|{p}")
+PY
+    )
+    if [ -n "$resolved" ]; then
+        r_title="${resolved%%|*}"
+        r_dir="${resolved#*|}"
+        [ -z "$title" ] && [ -n "$r_title" ] && title="$r_title"
+        [ -z "$dir" ] && [ -n "$r_dir" ] && dir="$r_dir"
+    fi
+fi
+
+title="${title:-${session_id:-session}}"
 
 focused=""
 if [ -n "$dir" ] && command -v tmux >/dev/null 2>&1; then
@@ -59,25 +100,35 @@ if [ -n "$dir" ] && command -v tmux >/dev/null 2>&1; then
     active_session="${client_info#*|}"
     [ "$active_session" = "$client_info" ] && active_session=""
 
-    # Prefer a matching agent pane in the currently attached tmux session first,
-    # then any matching agent pane, then any pane in that directory.
+    # Match priority:
+    #   1. Exact directory + agent pane in the currently attached tmux session
+    #   2. Longest parent/child directory prefix (e.g. git worktree) + agent pane in active session
+    #   3. Exact directory (any command) in active session
+    #   4. Exact or prefix directory + agent pane in any tmux session
     pane=$(
         tmux list-panes -a -F '#{session_name}|#{session_name}:#{window_index}.#{pane_index}|#{pane_current_command}|#{pane_current_path}' 2>/dev/null \
         | awk -F '|' -v dir="$dir" -v cur="$active_session" '
-            $4 != dir { next }
             {
+                p = $4
+                exact = (p == dir)
+                prefix = (!exact && length(p) > 1 && (index(dir, p "/") == 1 || index(p, dir "/") == 1))
+                if (!exact && !prefix) next
                 is_agent = ($3 ~ /opencode|claude|codex|node/)
                 is_cur = (cur != "" && $1 == cur)
-                if (is_cur && is_agent) { p1 = $2; exit }
-                if (is_cur && !p2) { p2 = $2 }
-                if (is_agent && !p3) { p3 = $2 }
-                if (!p4) { p4 = $2 }
+                if (is_cur && is_agent && exact) { p1 = $2; exit }
+                if (is_cur && is_agent && prefix && length(p) > p2_len) { p2 = $2; p2_len = length(p) }
+                if (is_cur && exact && !p3) { p3 = $2 }
+                if (is_agent && exact && !p4) { p4 = $2 }
+                if (is_agent && prefix && length(p) > p5_len) { p5 = $2; p5_len = length(p) }
+                if (!p6) { p6 = $2 }
             }
             END {
                 if (p1) print p1
                 else if (p2) print p2
                 else if (p3) print p3
                 else if (p4) print p4
+                else if (p5) print p5
+                else if (p6) print p6
             }
         '
     )

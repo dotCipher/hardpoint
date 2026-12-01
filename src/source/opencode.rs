@@ -99,22 +99,32 @@ impl Client {
 
     fn info(&mut self, id: &str) -> (Option<String>, Option<String>, bool) {
         if let Some(known) = self.info.get(id) {
-            return known.clone();
+            if known.0.is_some() && known.1.is_some() {
+                return known.clone();
+            }
         }
-        let fetched = match self.get(&format!("/api/session/{id}")) {
+        // Retry once briefly: a brand-new session's SSE event can arrive just
+        // before /api/session/{id} is readable. Never cache a failed lookup,
+        // or a subagent could leak past `roots_only` with no title/directory.
+        let attempt = self
+            .get(&format!("/api/session/{id}"))
+            .or_else(|_| {
+                std::thread::sleep(Duration::from_millis(150));
+                self.get(&format!("/api/session/{id}"))
+            });
+        match attempt {
             Ok(v) => {
                 let d = &v["data"];
-                (
-                    d["title"].as_str().map(str::to_string),
-                    d["location"]["directory"].as_str().map(str::to_string),
+                let fetched = (
+                    d["title"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+                    d["location"]["directory"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
                     d["parentID"].as_str().is_none(),
-                )
+                );
+                self.info.insert(id.to_string(), fetched.clone());
+                fetched
             }
-            // Unknown sessions are shown rather than hidden.
-            Err(_) => (None, None, true),
-        };
-        self.info.insert(id.to_string(), fetched.clone());
-        fetched
+            Err(_) => self.info.get(id).cloned().unwrap_or((None, None, true)),
+        }
     }
 
     fn report(&mut self, bus: &Sender<BusEvent>, id: &str, state: AgentState, detail: Option<String>) -> Result<()> {

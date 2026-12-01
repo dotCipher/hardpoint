@@ -91,7 +91,8 @@ id = "light.status"
 adapter = "oryx-hid"
 firmware = { family = "zsa-oryx" }
 risk = "reversible"
-verification = [{ status = "unverified", platform = "macos", note = "In the published protocol. Not tried." }]
+note = "Six separate corner indicators (0-2 left half, 3-5 right half) that work independently of the key RGB matrix."
+verification = [{ status = "tested", platform = "macos", os = "27.2", firmware = "Oryx protocol v4", date = 2026-12-01, note = "Indicator 0 confirmed lit by eye while driven through the adapter; indicator 5 set and undone through the gatekeeper." }, { status = "unverified", platform = "macos", note = "In the published protocol. Not tried." }]
 
 [[capability]]
 id = "keys.layer_set"

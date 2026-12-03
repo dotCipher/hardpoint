@@ -892,7 +892,7 @@ class Site:
                               "license": self.repo + "/blob/main/LICENSE"})
             metadata += '<script type="application/ld+json">' + script_json({"@context": "https://schema.org", "@graph": graph}) + '</script>'
         n = self.t["nav"]
-        links = [(n["install"], "install.html"), (n["devices"], "devices.html"), (n["how"], "index.html#how"), (n["add"], "add.html"), (n["builders"], "format.html")]
+        links = [(n["install"], "install.html"), (n["personalize"], "personalize.html"), (n["devices"], "devices.html"), (n["how"], "index.html#how"), (n["add"], "add.html"), (n["builders"], "format.html")]
         nav = ""
         for label, href in links:
             current = ' class="on"' if label == active else ""
@@ -1135,6 +1135,7 @@ Product names belong to their owners; this project is not affiliated with them.
 <section class="sec" id="uses">
   <div class="sec-head"><p class="eyebrow">{e(uses["eyebrow"])}</p><h2>{e(uses["title"])}</h2><p class="lede">{e(uses["lede"])}</p></div>
   <div class="cards uses">{use_cards}</div>
+  <p class="after"><a class="btn primary" href="personalize.html">{e(uses["personalize_link"])}</a></p>
 </section>
 
 <section class="sec" id="how">
@@ -1201,8 +1202,26 @@ Product names belong to their owners; this project is not affiliated with them.
 <h2 class="small">{e(a["updates_title"])}</h2>
 <div class="plate pad">{listed(a["updates"])}</div>
 <h2 class="small">{e(a["hand_title"])}</h2>
-<div class="plate pad">{self.steps(a["step"])}</div></div>"""
+<div class="plate pad">{self.steps(a["step"])}</div>
+<h2 class="small">{e(a["next_title"])}</h2>
+<p class="lede">{inline_code(a["next_text"])}</p>
+<p class="after"><a class="btn primary" href="personalize.html">{e(a["next_link"])}</a></p></div>"""
         return self.page(f'{a["title"]} · {self.name}', body, "", self.t["nav"]["install"], path="install.html")
+
+    def personalize(self):
+        p = self.t["personalize"]
+        prompt = (SOURCE / "personalize-prompt.md").read_text().strip().replace("{repo}", self.repo or "(the Hardpoint repository)")
+        listed = lambda items: '<ul class="ticks built">' + "".join(f"<li>{inline_code(i['text'])}</li>" for i in items) + "</ul>"
+        body = f"""<div class="wrap narrow"><div class="page-head"><p class="eyebrow">{e(self.t["eyebrow"])}</p><h1>{e(p["title"])}</h1>
+<p class="lede">{e(p["lede"])}</p></div>
+<h2 class="small">{e(p["ai_title"])}</h2><p class="lede">{inline_code(p["ai_lede"])}</p>
+<div class="plate prompt"><button class="btn small fixed" id="copy" type="button" data-done="{e(p["copied"])}">{e(p["copy"])}</button>
+<pre id="prompt">{e(prompt)}</pre></div>
+<h2 class="small">{e(p["keeps_title"])}</h2>
+<div class="plate pad">{listed(p["keeps"])}</div>
+<h2 class="small">{e(p["rules_title"])}</h2>
+<div class="plate pad">{listed(p["rule"])}</div></div>"""
+        return self.page(f'{p["title"]} · {self.name}', body, "", self.t["nav"]["personalize"], path="personalize.html")
 
     def devices(self):
         c, sec, words = self.c, self.t["sections"], self.t["catalog"]
@@ -1398,7 +1417,7 @@ A device card can only name an adapter and give it typed values; it can never ca
             shutil.copy(ROOT / path, dest)
         file_list = lambda entries: "\n".join(f'- [{title}]({link(path)})' + (f': {note}' if note else '') for title, path, note in entries)
         guides = [(self.page_metadata[path]["title"], path.removesuffix(".html") + ".md", self.page_metadata[path]["description"])
-                  for path in ("agents.html", "install.html", "devices.html", "add.html", "format.html", "adapters.html", "vocabulary.html", "ns.html")]
+                  for path in ("agents.html", "install.html", "personalize.html", "devices.html", "add.html", "format.html", "adapters.html", "vocabulary.html", "ns.html")]
         devices = [(naming.full_name(c["device"]), f'devices/{slug(c)}.md', c["device"]["summary"]) for c in self.cards]
         data = [(d["feed_label"], "catalog.json", d["index_note"]), (d["search_label"], "search-index.json", d["index_note"])]
         docs = [(path, path, "") for path in d["published_docs"]]
@@ -1449,7 +1468,7 @@ A device card can only name an adapter and give it typed values; it can never ca
             "background_color": INK, "theme_color": INK,
             "icons": [{"src": f"icon-{size}.png", "sizes": f"{size}x{size}", "type": "image/png", "purpose": "any maskable"} for size in (192, 512)],
         }, indent=2) + "\n")
-        pages = {"index": self.landing, "install": self.install, "add": self.add, "devices": self.devices, "vocabulary": self.vocabulary,
+        pages = {"index": self.landing, "install": self.install, "personalize": self.personalize, "add": self.add, "devices": self.devices, "vocabulary": self.vocabulary,
                  "adapters": self.adapters, "format": self.format, "ns": self.namespace_page, "agents": self.agents}
         (SITE / "models").mkdir()
         for card in c.cards:

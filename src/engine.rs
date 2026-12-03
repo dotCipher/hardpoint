@@ -27,12 +27,20 @@ impl Session {
 
     /// Priority when slots are scarce. An agent waiting on a decision always
     /// outranks a device-watch alert, so a low battery never evicts an urgent
-    /// agent prompt.
-    pub fn priority(&self) -> u8 {
+    /// agent prompt. When `promote_done` is enabled, finished sessions outrank
+    /// still-running ones so anything ready for review slides onto pressable keys.
+    pub fn priority(&self, promote_done: bool) -> u8 {
         if self.is_alert() {
             return if self.state == AgentState::Idle { 0 } else { 3 };
         }
-        self.state.priority()
+        match self.state {
+            AgentState::NeedsYou => 6,
+            AgentState::Failed => 5,
+            AgentState::Done if promote_done => 4,
+            AgentState::Running => 2,
+            AgentState::Done => 1,
+            AgentState::Idle => 0,
+        }
     }
 }
 
@@ -171,15 +179,16 @@ impl Engine {
                 self.assigned[i] = None;
             }
         }
+        let promote_done = self.cfg.lighting.promote_done;
         let mut waiting: Vec<&Session> = self
             .sessions
             .iter()
             .filter(|s| visible(s))
             .filter(|s| !self.assigned.iter().flatten().any(|k| k.0 == s.source && k.1 == s.id))
             .collect();
-        waiting.sort_by(|a, b| b.priority().cmp(&a.priority()).then(a.changed.cmp(&b.changed)));
+        waiting.sort_by(|a, b| b.priority(promote_done).cmp(&a.priority(promote_done)).then(a.changed.cmp(&b.changed)));
         let waiting: Vec<(String, String, u8, SlotKind)> =
-            waiting.into_iter().map(|s| (s.source.clone(), s.id.clone(), s.priority(), slot_kind_for(s))).collect();
+            waiting.into_iter().map(|s| (s.source.clone(), s.id.clone(), s.priority(promote_done), slot_kind_for(s))).collect();
 
         for (source, id, priority, kind) in waiting {
             let matching_slots = || (0..self.cfg.slots.len()).filter(|i| self.cfg.slots[*i].kind == kind);
@@ -187,7 +196,7 @@ impl Engine {
             let target = free.or_else(|| {
                 matching_slots()
                     .filter_map(|i| {
-                        let p = self.assigned[i].as_ref().and_then(|k| self.session(k)).map(Session::priority)?;
+                        let p = self.assigned[i].as_ref().and_then(|k| self.session(k)).map(|s| s.priority(promote_done))?;
                         (p < priority).then_some((p, i))
                     })
                     .min()
@@ -202,9 +211,9 @@ impl Engine {
         // trade places with a less urgent session sitting on a pressable slot of the same kind,
         // without shuffling two already-urgent agent sessions (Failed / NeedsYou).
         let urgency = |this: &Engine, i: usize| {
-            this.assigned[i].as_ref().and_then(|k| this.session(k)).map_or(0, Session::priority)
+            this.assigned[i].as_ref().and_then(|k| this.session(k)).map_or(0, |s| s.priority(promote_done))
         };
-        let agent_urgent = 4;
+        let agent_urgent = 5;
         for i in 0..self.cfg.slots.len() {
             let slot = &self.cfg.slots[i];
             if slot.kind == SlotKind::Fixed || slot.pressable {
@@ -608,5 +617,23 @@ mod tests {
         assert!(e.press(36, now).is_some());
         assert!(e.press(36, now + Duration::from_millis(100)).is_none(), "repeat inside cooldown is ignored");
         assert!(e.press(36, now + Duration::from_millis(600)).is_some(), "a later deliberate press runs again");
+    }
+
+    #[test]
+    fn promote_done_moves_finished_sessions_onto_pressable_slots_ahead_of_running() {
+        let cfg = Config::parse(&EXAMPLE.replace("[lighting]", "[lighting]\npromote_done = true")).unwrap();
+        let mut e = Engine::new(cfg, test_board());
+        let now = Instant::now();
+        e.apply(update("a", AgentState::Running), now);
+        e.apply(update("b", AgentState::Running), now);
+        e.apply(update("c", AgentState::Running), now);
+        assert_eq!(e.assigned[2].as_ref().unwrap().1, "c", "third session starts on display-only slot");
+        e.apply(update("c", AgentState::Done), now);
+        assert_eq!(e.assigned[0].as_ref().unwrap().1, "c", "finished session promotes onto pressable key 36");
+        // Urgent NeedsYou still outranks Done on pressable slots.
+        e.apply(update("b", AgentState::NeedsYou), now);
+        e.apply(update("a", AgentState::NeedsYou), now);
+        assert_eq!(e.assigned[0].as_ref().unwrap().1, "a");
+        assert_eq!(e.assigned[1].as_ref().unwrap().1, "b");
     }
 }

@@ -52,9 +52,9 @@ pub struct StatusLedsCfg {
     pub overflow: Option<u8>,
 }
 
-/// One standing instruction: set an ability to a value at a time of day, or
-/// for as long as an agent is in some state. A rule goes through the
-/// gatekeeper like any other change, and can never make a gated one.
+/// One standing instruction: set an ability to a value at a time of day,
+/// for as long as an agent is in some state, or while a microphone is live.
+/// A rule goes through the gatekeeper like any other change, and can never make a gated one.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
@@ -65,6 +65,9 @@ pub struct Rule {
     /// put back when none is in it any more.
     #[serde(default, rename = "while")]
     pub during: Option<crate::model::AgentState>,
+    /// True to apply while any audio input (microphone) is live, and put back afterwards.
+    #[serde(default)]
+    pub while_mic: bool,
     pub device: String,
     pub capability: String,
     pub value: toml::Value,
@@ -254,6 +257,10 @@ pub struct Lighting {
     /// from handing lighting back to firmware while no sessions are active.
     #[serde(default)]
     pub fixed_holds_idle: bool,
+    /// Action-queue mode: promote finished (`done`) sessions onto pressable slots
+    /// ahead of still-running sessions (`needs-you > failed > done > running`).
+    #[serde(default)]
+    pub promote_done: bool,
     /// Optional base tint per keyboard layer number (e.g. "1" = "#081424").
     #[serde(default)]
     pub layers: std::collections::BTreeMap<String, Rgb>,
@@ -376,10 +383,12 @@ impl Config {
                     && h.and_then(|s| s.parse::<u8>().ok()).is_some_and(|h| h < 24)
                     && m.and_then(|s| s.parse::<u8>().ok()).is_some_and(|m| m < 60)
             });
-            match (timed, rule.during) {
-                (Some(true), None) | (None, Some(_)) => {}
-                (Some(false), _) => bail!("a rule's time is written like \"20:00\" (00:00 to 23:59)"),
-                _ => bail!("a rule needs either `at` or `while`, and not both"),
+            let triggers = usize::from(rule.at.is_some()) + usize::from(rule.during.is_some()) + usize::from(rule.while_mic);
+            if triggers != 1 {
+                bail!("a rule needs exactly one of `at`, `while`, or `while_mic = true`");
+            }
+            if timed == Some(false) {
+                bail!("a rule's time is written like \"20:00\" (00:00 to 23:59)");
             }
         }
         for layer in cfg.lighting.layers.keys() {
@@ -488,9 +497,11 @@ mod tests {
         let rule = |when: &str| format!("[[rule]]\n{when}\ndevice = \"a/b\"\ncapability = \"light.global\"\nvalue = \"#402000\"\n");
         assert!(Config::parse(&rule("at = \"20:00\"")).is_ok());
         assert_eq!(Config::parse(&rule("while = \"needs-you\"")).unwrap().rule[0].during, Some(crate::model::AgentState::NeedsYou));
+        assert!(Config::parse(&rule("while_mic = true")).unwrap().rule[0].while_mic);
         assert!(Config::parse(&rule("at = \"8pm\"")).is_err());
         assert!(Config::parse(&rule("")).is_err(), "a rule with no trigger never fires, so it is an error");
         assert!(Config::parse(&rule("at = \"20:00\"\nwhile = \"running\"")).is_err());
+        assert!(Config::parse(&rule("while_mic = true\nwhile = \"running\"")).is_err());
     }
 
     #[test]

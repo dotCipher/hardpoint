@@ -251,6 +251,12 @@ class GeneratedDiscovery(unittest.TestCase):
             self.assertIn(build.e(category["label"]), html)
             self.assertIn(build.e(self.catalog.identities["identity"][card["device"]["identity"]]["label"]), html)
         self.assertIn(self.content["install"]["title"], (self.output / "install.md").read_text())
+        self.assertIn(self.content["personalize"]["title"], (self.output / "personalize.md").read_text())
+        self.assertIn("promote_done = true", (self.output / "personalize.md").read_text())
+        self.assertIn("while_mic = true", (self.output / "personalize.md").read_text())
+        self.assertIn("personalize.html", (self.output / "index.html").read_text())
+        self.assertIn("personalize.html", (self.output / "install.html").read_text())
+        self.assertIn("personalize.md", (self.output / "llms.txt").read_text())
 
     def test_workflow_ideas_have_modes_and_registry_evidence_not_device_lists(self):
         html = (self.output / "index.html").read_text()

@@ -37,6 +37,7 @@ repository_docs = ["README.md", "CONTRIBUTING.md", "AGENTS.md"]
 [discovery.pages]
 index = "Hardpoint connects AI agents to device tools through an open catalog, per-ability risk labels, undo and human approval. Bring your own agent."
 install = "Install Hardpoint with your agent. Review the source, select login and update options, set up trusted helpers, and connect a local MCP server."
+personalize = "Personalize your local Hardpoint config with your coding agent: pick unused keyboard keys, slot priority, focus actions, watches and reversible rules without baking personal habits into Hardpoint."
 add = "Add a privacy-safe device card to Hardpoint. Record model identifiers, capabilities, labels and evidence without publishing private unit details."
 devices = "Browse device cards by maker, ability, label and verification. Catalog entries describe models; they do not guarantee live availability."
 format = "Hardpoint's TOML card format: model matching, capabilities, risk floors, verification records and data-only adapter parameters."
@@ -93,6 +94,7 @@ agents = ["Claude Code", "Codex", "OpenCode", "any LLM with a terminal"]
 
 [nav]
 install = "Install"
+personalize = "Personalize"
 devices = "Devices"
 how = "How it works"
 add = "Add devices"
@@ -174,6 +176,7 @@ eyebrow = "Put it to work"
 title = "More useful than another settings menu"
 lede = "Playbooks, watch configurations and workflow ideas—not preinstalled automations. Registry links show the related abilities; verify the route, permissions and operation before using one."
 evidence_title = "Related registry abilities"
+personalize_link = "Personalize for your desk"
 
 [uses.modes]
 agent = "Agent playbook"
@@ -407,6 +410,9 @@ copied = "Copied"
 does_title = "What it puts on your computer"
 updates_title = "How it stays current"
 hand_title = "Or by hand"
+next_title = "Next: personalize for your desk"
+next_text = "Hardpoint's defaults ship empty so no one else's keymap or workflow is baked in. Once installed, let your coding agent inspect your attached devices, terminal, and keyboard usage to tailor ~/.config/hardpoint/config.toml."
+next_link = "Personalize my setup"
 
 [[install.does]]
 text = "The program, at `~/.local/bin/hardpoint`, built from source on your own machine"
@@ -445,6 +451,38 @@ run = "claude mcp add --scope user hardpoint -- \"$HOME/.local/bin/hardpoint\" m
 [[install.step]]
 say = "Later: bring the cards up to date"
 run = "hardpoint update"
+
+# The page with the prompt that tailors ~/.config/hardpoint/config.toml for one person's desk.
+[personalize]
+title = "Personalize my setup"
+lede = "Hardpoint ships generic defaults on purpose. Paste one prompt into your coding agent so it inspects your devices, terminal, and keyboard usage and writes a config tailored to you—without changing Hardpoint itself."
+ai_title = "Paste this into your coding agent"
+ai_lede = "Works with any coding agent that can run commands and edit local files. It reads your setup first, proposes a plan, and asks before writing ~/.config/hardpoint/config.toml."
+copy = "Copy"
+copied = "Copied"
+keeps_title = "What stays in your own config (never baked into Hardpoint)"
+rules_title = "Guardrails it keeps"
+
+[[personalize.keeps]]
+text = "Keyboard slot layout, unused-key placement from `hardpoint heatmap --json`, dusk/dawn brightness, and `promote_done = true` (action-queue priority) for parallel agent workflows."
+
+[[personalize.keeps]]
+text = "Separate physical gatekeeper keys (`[gate]` `key` and `decline_key`) kept apart from agent session slots."
+
+[[personalize.keeps]]
+text = "Your own focus script under `~/.config/hardpoint/scripts/` for whichever terminal, multiplexer, or editor you use."
+
+[[personalize.keeps]]
+text = "Read-only `[[watch]]` checks and reversible `[[rule]]` triggers (`at`, `while`, `while_mic = true`) that stay local to your machine—or in your own private dotfiles repo."
+
+[[personalize.rule]]
+text = "Reads first and asks before editing `~/.config/hardpoint/config.toml` or restarting the daemon."
+
+[[personalize.rule]]
+text = "Never uses `sudo`, never loosens a risk label, and never calls `hardpoint keep` or `hardpoint approve`."
+
+[[personalize.rule]]
+text = "Keeps personal configs, telemetry, logs, and device serials out of the public Hardpoint repository."
 
 # The page that asks people to add their own devices.
 [add]

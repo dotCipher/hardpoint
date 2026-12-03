@@ -27,6 +27,7 @@ empty_slot = "#000000"  # an agent slot with no session in it
 done_hold_secs = 20     # how long a finished session stays lit
 failed_hold_secs = 300
 fixed_holds_idle = false # keep false so fixed utility keys do not block `idle = "release"`
+promote_done = false     # true = action-queue mode (finished sessions promote onto pressable keys ahead of running)
 
 [colors]
 running = "#0090ff"
@@ -110,8 +111,9 @@ every_hours = 24
 auto_install = true
 
 # "When this, set that." A rule goes through the gatekeeper like any change,
-# and never makes a gated one. Use `at` for a time of day, or `while` for as
-# long as any agent session is in a state (the change is put back afterwards).
+# and never makes a gated one. Use `at` for a time of day, `while` for as
+# long as any agent session is in a state, or `while_mic = true` while a
+# microphone is live (put back automatically afterwards).
 # [[rule]]
 # at = "20:00"
 # device = "vendor/model"
@@ -123,3 +125,9 @@ auto_install = true
 # device = "vendor/model"
 # capability = "light.global"
 # value = "#402000"
+#
+# [[rule]]
+# while_mic = true
+# device = "vendor/model"
+# capability = "audio.output_volume"
+# value = 15

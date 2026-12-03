@@ -875,9 +875,9 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
     let mut source_ok: std::collections::BTreeMap<String, bool> = Default::default();
     let mut last_open: Option<Instant> = None;
     let mut last_open_error = String::new();
-    // Optional live microphone presence polling for `[status_leds] mic`.
+    // Optional live microphone presence polling for `[status_leds] mic` or `[[rule]] while_mic = true`.
     let mic_live = Arc::new(AtomicBool::new(false));
-    if cfg.status_leds.mic.is_some() && backend != Backend::Dry {
+    if (cfg.status_leds.mic.is_some() || cfg.rule.iter().any(|r| r.while_mic)) && backend != Backend::Dry {
         let mic_live = mic_live.clone();
         let stop = stop.clone();
         std::thread::spawn(move || {
@@ -1056,23 +1056,28 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                     eprintln!("change {} ({} on {}): {}", change.id, change.capability, change.device, explain(change.clone())["next"].as_str().unwrap_or(""));
                 }
             }
-            // Standing instructions: "at this time, set that" and "while an agent is in this state, set that".
+            // Standing instructions: "at this time", "while an agent is in this state", or "while mic is live".
+            let mic_on = mic_live.load(Ordering::Relaxed);
             for (n, rule) in cfg.rule.iter().enumerate() {
                 let clock = chrono::Local::now().format("%H:%M").to_string();
-                let due = match (&rule.at, rule.during) {
-                    (Some(at), _) => *at == clock && rule_ran[n] != today(),
-                    (None, Some(state)) => engine.any(state) && rule_change[n].is_none(),
+                let reversible_while = rule.during.is_some() || rule.while_mic;
+                let due = match (&rule.at, rule.during, rule.while_mic) {
+                    (Some(at), _, _) => *at == clock && rule_ran[n] != today(),
+                    (None, Some(state), false) => engine.any(state) && rule_change[n].is_none(),
+                    (None, None, true) => mic_on && rule_change[n].is_none(),
                     _ => false,
                 };
-                let over = rule.during.is_some_and(|state| !engine.any(state)) && rule_change[n].is_some();
+                let over = ((rule.during.is_some_and(|state| !engine.any(state))) || (rule.while_mic && !mic_on)) && rule_change[n].is_some();
                 if !due && !over {
                     continue;
                 }
                 let mut reach = Reach { catalog, seen: &seen_now, board: &board, lights: &mut lights, firmware: firmware.clone(), layer, presses };
                 if over {
                     let id = rule_change[n].take().unwrap_or(0);
-                    if let Err(error) = gate.undo(id, &mut reach, now) {
-                        eprintln!("rule {}: could not put {} back: {error}", n + 1, rule.capability);
+                    if id != 0 {
+                        if let Err(error) = gate.undo(id, &mut reach, now) {
+                            eprintln!("rule {}: could not put {} back: {error}", n + 1, rule.capability);
+                        }
                     }
                     continue;
                 }
@@ -1092,12 +1097,12 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                 match made {
                     Ok(change) => {
                         eprintln!("rule {}: {} on {} set to {}", n + 1, rule.capability, rule.device, change.after);
-                        rule_change[n] = rule.during.map(|_| change.id);
+                        rule_change[n] = reversible_while.then_some(change.id);
                     }
                     Err(error) => {
                         eprintln!("rule {}: {} on {} was not changed: {error}", n + 1, rule.capability, rule.device);
                         // Do not try again every frame: wait for the state to pass.
-                        rule_change[n] = rule.during.map(|_| 0);
+                        rule_change[n] = reversible_while.then_some(0);
                     }
                 }
             }
@@ -1123,7 +1128,6 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
             }
             let (h, m) = local_hm();
             let frame = compose(engine.frame(now, h, m, layer), &lights, &board, &slot_leds, &answers);
-            let mic_on = mic_live.load(Ordering::Relaxed);
             let desired_status = desired_status_leds(&cfg.status_leds, &engine, waiting.is_some(), mic_on, &lights.status);
             if let Some(d) = dev.as_mut() {
                 if let Err(e) = render(d.as_mut(), &frame, &mut sent) {

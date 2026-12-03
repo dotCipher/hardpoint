@@ -46,6 +46,10 @@ pub struct StatusLedsCfg {
     pub needs_you: Option<u8>,
     pub waiting: Option<u8>,
     pub alert: Option<u8>,
+    /// Live microphone "on-air" indicator (presence only).
+    pub mic: Option<u8>,
+    /// More urgent sessions waiting than fit on the configured slots.
+    pub overflow: Option<u8>,
 }
 
 /// One standing instruction: set an ability to a value at a time of day, or
@@ -80,6 +84,9 @@ pub struct Watch {
     /// What to call it on the key. Defaults to the device and the reading.
     #[serde(default)]
     pub say: Option<String>,
+    /// Optional colour for this watch on the alert key (defaults to `[colors] alert`).
+    #[serde(default)]
+    pub color: Option<Rgb>,
     #[serde(default = "five_minutes")]
     pub every_secs: u64,
 }
@@ -169,20 +176,59 @@ pub struct Brightness {
     pub night: f32,
     pub night_start: u32,
     pub night_end: u32,
+    /// Minutes over which brightness (and `base_night`) ramps at dusk/dawn. 0 = instant.
+    #[serde(default = "default_ramp_mins")]
+    pub ramp_mins: u32,
+}
+
+fn default_ramp_mins() -> u32 {
+    30
 }
 
 impl Brightness {
-    pub fn at_hour(&self, hour: u32) -> f32 {
-        let night = if self.night_start <= self.night_end {
-            hour >= self.night_start && hour < self.night_end
-        } else {
-            hour >= self.night_start || hour < self.night_end
-        };
-        if night {
-            self.night
-        } else {
-            self.day
+    /// 0.0 during full day, 1.0 during full night, ramping smoothly over `ramp_mins`
+    /// around `night_start` (dusk) and `night_end` (dawn).
+    pub fn night_weight(&self, hour: u32, minute: u32) -> f32 {
+        let now = (hour % 24) * 60 + (minute % 60);
+        let start = (self.night_start % 24) * 60;
+        let end = (self.night_end % 24) * 60;
+        if start == end {
+            return 0.0;
         }
+        let in_night = if start < end { now >= start && now < end } else { now >= start || now < end };
+        let ramp = self.ramp_mins.min(180);
+        if ramp == 0 {
+            return if in_night { 1.0 } else { 0.0 };
+        }
+        // Signed minutes since boundary, wrapped modulo 1440 into [-720, 720).
+        let since = |boundary: u32| -> i32 {
+            let mut d = now as i32 - boundary as i32;
+            while d >= 720 { d -= 1440; }
+            while d < -720 { d += 1440; }
+            d
+        };
+        let d_start = since(start);
+        let d_end = since(end);
+        let r = ramp as i32;
+        if d_start >= 0 && d_start < r {
+            (d_start as f32) / (r as f32)
+        } else if d_end >= 0 && d_end < r {
+            1.0 - (d_end as f32) / (r as f32)
+        } else if in_night {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    pub fn at_time(&self, hour: u32, minute: u32) -> f32 {
+        let w = self.night_weight(hour, minute);
+        self.day + (self.night - self.day) * w
+    }
+
+    #[cfg(test)]
+    pub fn at_hour(&self, hour: u32) -> f32 {
+        self.at_time(hour, 0)
     }
 }
 
@@ -198,9 +244,16 @@ pub enum IdleMode {
 pub struct Lighting {
     pub idle: IdleMode,
     pub base: Rgb,
+    /// Optional warmer base tint used during night hours (ramps smoothly with dusk/dawn).
+    #[serde(default)]
+    pub base_night: Option<Rgb>,
     pub empty_slot: Rgb,
     pub done_hold_secs: u64,
     pub failed_hold_secs: u64,
+    /// When false (default), fixed utility slots do not prevent `idle = "release"`
+    /// from handing lighting back to firmware while no sessions are active.
+    #[serde(default)]
+    pub fixed_holds_idle: bool,
     /// Optional base tint per keyboard layer number (e.g. "1" = "#081424").
     #[serde(default)]
     pub layers: std::collections::BTreeMap<String, Rgb>,
@@ -216,10 +269,17 @@ pub struct Colors {
     /// Colour for device-watch alerts (e.g. low battery), distinct from agent states.
     #[serde(default = "default_alert_color")]
     pub alert: Rgb,
+    /// Press confirmation flash colour (slightly cool white avoids pink cast on RGB LEDs).
+    #[serde(default = "default_flash_color")]
+    pub flash: Rgb,
 }
 
 fn default_alert_color() -> Rgb {
     Rgb::new(0xc0, 0x40, 0xff)
+}
+
+fn default_flash_color() -> Rgb {
+    Rgb::new(0xb8, 0xee, 0xff)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
@@ -300,11 +360,25 @@ impl Config {
         let mut merged: toml::Value = toml::from_str(DEFAULT_CONFIG)?;
         lay(&mut merged, toml::from_str(text)?);
         let cfg: Config = merged.try_into()?;
+        if cfg.brightness.night_start >= 24 || cfg.brightness.night_end >= 24 {
+            bail!("brightness.night_start and night_end must be hours from 0 to 23");
+        }
+        if cfg.brightness.ramp_mins > 180 {
+            bail!("brightness.ramp_mins must be at most 180 minutes");
+        }
         for rule in &cfg.rule {
-            let timed = rule.at.as_deref().map(|at| at.len() == 5 && at.as_bytes()[2] == b':' && at.split(':').all(|n| n.parse::<u8>().is_ok()));
+            let timed = rule.at.as_deref().map(|at| {
+                let mut parts = at.split(':');
+                let (h, m) = (parts.next(), parts.next());
+                at.len() == 5
+                    && at.as_bytes()[2] == b':'
+                    && parts.next().is_none()
+                    && h.and_then(|s| s.parse::<u8>().ok()).is_some_and(|h| h < 24)
+                    && m.and_then(|s| s.parse::<u8>().ok()).is_some_and(|m| m < 60)
+            });
             match (timed, rule.during) {
                 (Some(true), None) | (None, Some(_)) => {}
-                (Some(false), _) => bail!("a rule's time is written like \"20:00\""),
+                (Some(false), _) => bail!("a rule's time is written like \"20:00\" (00:00 to 23:59)"),
                 _ => bail!("a rule needs either `at` or `while`, and not both"),
             }
         }
@@ -319,7 +393,17 @@ impl Config {
             }
         }
         let mut status_seen = std::collections::HashSet::new();
-        for index in [cfg.status_leds.running, cfg.status_leds.needs_you, cfg.status_leds.waiting, cfg.status_leds.alert].into_iter().flatten() {
+        for index in [
+            cfg.status_leds.running,
+            cfg.status_leds.needs_you,
+            cfg.status_leds.waiting,
+            cfg.status_leds.alert,
+            cfg.status_leds.mic,
+            cfg.status_leds.overflow,
+        ]
+        .into_iter()
+        .flatten()
+        {
             if index >= 6 {
                 bail!("status_leds indicator index must be 0 to 5, got {index}");
             }
@@ -440,11 +524,21 @@ mod tests {
 
     #[test]
     fn night_window_can_wrap_midnight() {
-        let b = Brightness { day: 0.8, night: 0.3, night_start: 21, night_end: 7 };
+        let b = Brightness { day: 0.8, night: 0.3, night_start: 21, night_end: 7, ramp_mins: 0 };
         assert_eq!(b.at_hour(22), 0.3);
         assert_eq!(b.at_hour(3), 0.3);
         assert_eq!(b.at_hour(7), 0.8);
         assert_eq!(b.at_hour(14), 0.8);
+        // Smooth dusk/dawn ramp interpolates linearly over ramp_mins.
+        let r = Brightness { day: 1.0, night: 0.6, night_start: 21, night_end: 7, ramp_mins: 30 };
+        assert!((r.at_time(21, 0) - 1.0).abs() < 0.001);
+        assert!((r.at_time(21, 15) - 0.8).abs() < 0.001);
+        assert!((r.at_time(21, 30) - 0.6).abs() < 0.001);
+        assert!((r.at_time(7, 15) - 0.8).abs() < 0.001);
+        assert!((r.at_time(7, 30) - 1.0).abs() < 0.001);
+        assert!(Config::parse("[brightness]\nnight_start = 24\n").is_err());
+        assert!(Config::parse("[[rule]]\nat = \"24:00\"\ndevice = \"a/b\"\ncapability = \"light.global\"\nvalue = \"#101010\"\n").is_err());
+        assert!(Config::parse("[[rule]]\nat = \"12:60\"\ndevice = \"a/b\"\ncapability = \"light.global\"\nvalue = \"#101010\"\n").is_err());
     }
 
     #[test]

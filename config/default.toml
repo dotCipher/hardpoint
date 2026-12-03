@@ -9,21 +9,24 @@ backend = "auto"
 # Pin a particular device card, for example "vendor/model". Empty means auto.
 card = ""
 
-# Brightness follows the clock. There are no brightness keys to press.
+# Brightness follows the clock with a smooth dusk/dawn ramp.
 [brightness]
 day = 0.8
 night = 0.35
-night_start = 21        # local hour, inclusive
-night_end = 7           # local hour, exclusive
+night_start = 21        # local hour, 0-23
+night_end = 7           # local hour, 0-23
+ramp_mins = 30          # minutes to fade smoothly at dusk and dawn (0 = instant)
 
 [lighting]
 # release: hand the lights back to the keyboard whenever nothing is active.
 # hold:    keep the board on `base` even when idle.
 idle = "release"
 base = "#0c0a08"        # every key that is not a slot, while Hardpoint has the lights
+# base_night = "#140a04" # optional warmer base tint at night (ramps with dusk/dawn)
 empty_slot = "#000000"  # an agent slot with no session in it
 done_hold_secs = 20     # how long a finished session stays lit
 failed_hold_secs = 300
+fixed_holds_idle = false # keep false so fixed utility keys do not block `idle = "release"`
 
 [colors]
 running = "#0090ff"
@@ -31,6 +34,7 @@ needs-you = "#ffa000"
 done = "#00d060"
 failed = "#ff3030"
 alert = "#c040ff"
+flash = "#b8eeff"       # press confirmation flash (cool white avoids pink tint on RGB LEDs)
 
 # Optional base backlight tint per keyboard layer number (while Hardpoint holds
 # lighting, or automatically on non-zero layers).
@@ -45,6 +49,8 @@ alert = "#c040ff"
 # needs_you = 1
 # waiting = 2
 # alert = 3
+# mic = 4               # live microphone "on-air" indicator (presence only)
+# overflow = 5          # more urgent agent sessions waiting than fit on the slots
 
 # Slots are the keys Hardpoint may light and listen to. None are set here,
 # because which keys are free depends on your keyboard and your layout.

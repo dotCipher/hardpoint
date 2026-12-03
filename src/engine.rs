@@ -15,6 +15,7 @@ pub struct Session {
     pub title: Option<String>,
     pub detail: Option<String>,
     pub directory: Option<String>,
+    pub color: Option<Rgb>,
     pub changed: Instant,
 }
 
@@ -73,6 +74,7 @@ impl Engine {
                 }
                 s.title = update.title.or(s.title.take());
                 s.directory = update.directory.or(s.directory.take());
+                s.color = update.color.or(s.color);
                 s.detail = update.detail;
             }
             None => self.sessions.push(Session {
@@ -82,6 +84,7 @@ impl Engine {
                 title: update.title,
                 detail: update.detail,
                 directory: update.directory,
+                color: update.color,
                 changed: now,
             }),
         }
@@ -96,6 +99,25 @@ impl Engine {
     /// Whether any device-watch alert is currently active.
     pub fn any_alert(&self) -> bool {
         self.sessions.iter().any(|s| s.is_alert() && s.state != AgentState::Idle)
+    }
+
+    /// Whether an urgent agent session (`needs-you` or `failed`) is queued
+    /// off-board because all agent slots are full.
+    pub fn has_urgent_overflow(&self) -> bool {
+        self.sessions.iter().any(|s| {
+            !s.is_alert()
+                && matches!(s.state, AgentState::NeedsYou | AgentState::Failed)
+                && !self.assigned.iter().flatten().any(|k| k.0 == s.source && k.1 == s.id)
+        })
+    }
+
+    /// Whether any currently displayed slot is actively animating (pulsing,
+    /// breathing, fading, or flashing), so the daemon can render smoothly.
+    pub fn is_animating(&self, now: Instant) -> bool {
+        if self.pressed.is_some_and(|(_, at)| now.saturating_duration_since(at) < PRESS_FLASH) {
+            return true;
+        }
+        self.assigned.iter().flatten().filter_map(|k| self.session(k)).any(|s| s.state != AgentState::Idle)
     }
 
     pub fn gone(&mut self, source: &str, session: &str) {
@@ -217,16 +239,21 @@ impl Engine {
 
     /// The colour of every LED right now, or `None` when the keyboard's own
     /// lighting should show instead.
-    pub fn frame(&self, now: Instant, hour: u32, layer: u8) -> Option<Vec<Rgb>> {
+    pub fn frame(&self, now: Instant, hour: u32, minute: u32, layer: u8) -> Option<Vec<Rgb>> {
         let any_session = self.assigned.iter().any(Option::is_some);
-        let any_fixed = self.cfg.slots.iter().any(|s| s.kind == SlotKind::Fixed);
+        let hold_for_fixed = self.cfg.lighting.fixed_holds_idle && self.cfg.slots.iter().any(|s| s.kind == SlotKind::Fixed);
         let layer_tint = self.cfg.lighting.layers.get(&layer.to_string()).copied();
         let hold_for_layer = layer > 0 && layer_tint.is_some();
-        if !any_session && !any_fixed && !hold_for_layer && self.cfg.lighting.idle == IdleMode::Release {
+        let flashing_any = self.pressed.is_some_and(|(_, at)| now.saturating_duration_since(at) < PRESS_FLASH);
+        if !any_session && !hold_for_fixed && !hold_for_layer && !flashing_any && self.cfg.lighting.idle == IdleMode::Release {
             return None;
         }
-        let level = self.cfg.brightness.at_hour(hour);
-        let base = layer_tint.unwrap_or(self.cfg.lighting.base);
+        let level = self.cfg.brightness.at_time(hour, minute);
+        let default_base = match self.cfg.lighting.base_night {
+            Some(night_base) => self.cfg.lighting.base.lerp(night_base, self.cfg.brightness.night_weight(hour, minute)),
+            None => self.cfg.lighting.base,
+        };
+        let base = layer_tint.unwrap_or(default_base);
         let mut frame = vec![base.scale(level); self.board.led_count()];
         let t = now.saturating_duration_since(self.started).as_secs_f32();
         for (i, slot) in self.cfg.slots.iter().enumerate() {
@@ -238,26 +265,34 @@ impl Engine {
                     Some(s) if s.is_alert() => {
                         // Device-watch alerts use their own colour and a calmer pulse so
                         // peripheral vision distinguishes them from urgent agent prompts.
-                        let c = slot.color.unwrap_or(self.cfg.colors.alert);
+                        let c = s.color.or(slot.color).unwrap_or(self.cfg.colors.alert);
                         c.scale(0.35 + 0.65 * (0.5 + 0.5 * (t * 3.1).sin()))
                     }
                     Some(s) => {
                         let c = self.state_color(s.state);
                         match s.state {
-                            // Needing you pulses; everything else holds still.
+                            // Subtle calm breath while actively running (alive vs stuck).
+                            AgentState::Running => c.scale(0.82 + 0.18 * (0.5 + 0.5 * (t * 1.4).sin())),
+                            // Needing you pulses briskly.
                             AgentState::NeedsYou => c.scale(0.25 + 0.75 * (0.5 + 0.5 * (t * 5.2).sin())),
+                            // Failed uses a crisp double-pulse heartbeat followed by a pause.
+                            AgentState::Failed => {
+                                let phase = t % 1.4;
+                                let intensity = if phase < 0.18 || (0.28..0.46).contains(&phase) { 1.0 } else { 0.30 };
+                                c.scale(intensity)
+                            }
                             AgentState::Done => {
                                 let hold = self.cfg.lighting.done_hold_secs.max(1) as f32;
                                 let age = now.saturating_duration_since(s.changed).as_secs_f32();
                                 c.scale(1.0 - 0.8 * (age / hold).min(1.0))
                             }
-                            _ => c,
+                            AgentState::Idle => c,
                         }
                     }
                 },
             };
             let flashing = self.pressed.is_some_and(|(k, at)| k == slot.key && now.saturating_duration_since(at) < PRESS_FLASH);
-            frame[key.led as usize] = if flashing { Rgb::new(255, 255, 255).scale(level) } else { color.scale(level) };
+            frame[key.led as usize] = if flashing { self.cfg.colors.flash.scale(level) } else { color.scale(level) };
         }
         Some(frame)
     }
@@ -353,7 +388,7 @@ mod tests {
     }
 
     fn update(id: &str, state: AgentState) -> AgentUpdate {
-        AgentUpdate { source: "test".into(), session: id.into(), state, title: Some(format!("t-{id}")), detail: None, directory: None }
+        AgentUpdate { source: "test".into(), session: id.into(), state, title: Some(format!("t-{id}")), detail: None, directory: None, color: None }
     }
 
     fn led(e: &Engine, key: u8) -> u8 {
@@ -364,9 +399,9 @@ mod tests {
     fn idle_board_is_released_to_the_firmware() {
         let mut e = engine();
         let now = Instant::now();
-        assert!(e.frame(now, 12, 0).is_none());
+        assert!(e.frame(now, 12, 0, 0).is_none());
         e.apply(update("a", AgentState::Idle), now);
-        assert!(e.frame(now, 12, 0).is_none());
+        assert!(e.frame(now, 12, 0, 0).is_none());
     }
 
     #[test]
@@ -374,9 +409,9 @@ mod tests {
         let mut e = engine();
         let now = Instant::now();
         e.apply(update("a", AgentState::Running), now);
-        let frame = e.frame(now, 12, 0).unwrap();
+        let frame = e.frame(now, 12, 0, 0).unwrap();
         let level = 0.8;
-        assert_eq!(frame[led(&e, 36) as usize], e.cfg.colors.running.scale(level));
+        assert!(frame[led(&e, 36) as usize].b >= e.cfg.colors.running.scale(level * 0.80).b);
         assert_eq!(frame[led(&e, 50) as usize], Rgb::OFF);
         assert_eq!(frame[led(&e, 15) as usize], e.cfg.lighting.base.scale(level));
     }
@@ -386,8 +421,8 @@ mod tests {
         let mut e = engine();
         let now = Instant::now();
         e.apply(update("a", AgentState::Running), now);
-        let day = e.frame(now, 12, 0).unwrap()[led(&e, 36) as usize];
-        let night = e.frame(now, 23, 0).unwrap()[led(&e, 36) as usize];
+        let day = e.frame(now, 12, 0, 0).unwrap()[led(&e, 36) as usize];
+        let night = e.frame(now, 23, 0, 0).unwrap()[led(&e, 36) as usize];
         assert!(night.b < day.b);
     }
 
@@ -446,15 +481,15 @@ mod tests {
         e.apply(update("a", AgentState::NeedsYou), t0);
         let i = led(&e, 36) as usize;
         let samples: std::collections::HashSet<u8> =
-            (0..12).map(|n| e.frame(t0 + Duration::from_millis(n * 100), 12, 0).unwrap()[i].r).collect();
+            (0..12).map(|n| e.frame(t0 + Duration::from_millis(n * 100), 12, 0, 0).unwrap()[i].r).collect();
         assert!(samples.len() > 3, "expected a pulse, got {samples:?}");
 
         e.apply(update("a", AgentState::Done), t0);
-        let early = e.frame(t0, 12, 0).unwrap()[i].g;
-        let late = e.frame(t0 + Duration::from_secs(15), 12, 0).unwrap()[i].g;
+        let early = e.frame(t0, 12, 0, 0).unwrap()[i].g;
+        let late = e.frame(t0 + Duration::from_secs(15), 12, 0, 0).unwrap()[i].g;
         assert!(late < early);
         e.expire(t0 + Duration::from_secs(21));
-        assert!(e.frame(t0 + Duration::from_secs(21), 12, 0).is_none());
+        assert!(e.frame(t0 + Duration::from_secs(21), 12, 0, 0).is_none());
     }
 
     #[test]
@@ -480,14 +515,14 @@ mod tests {
         e.apply(update("a", AgentState::Running), now);
         let i = led(&e, 36) as usize;
         e.press(36, now);
-        let white = Rgb::new(255, 255, 255).scale(0.8);
-        assert_eq!(e.frame(now + Duration::from_millis(100), 12, 0).unwrap()[i], white);
-        assert_ne!(e.frame(now + Duration::from_millis(500), 12, 0).unwrap()[i], white);
+        let flash = e.cfg.colors.flash.scale(0.8);
+        assert_eq!(e.frame(now + Duration::from_millis(100), 12, 0, 0).unwrap()[i], flash);
+        assert_ne!(e.frame(now + Duration::from_millis(500), 12, 0, 0).unwrap()[i], flash);
         // Display-only slots and ordinary keys never flash.
         e.apply(update("b", AgentState::Running), now);
         e.apply(update("c", AgentState::Running), now);
         e.press(6, now);
-        assert_ne!(e.frame(now + Duration::from_millis(100), 12, 0).unwrap()[led(&e, 6) as usize], white);
+        assert_ne!(e.frame(now + Duration::from_millis(100), 12, 0, 0).unwrap()[led(&e, 6) as usize], flash);
     }
 
     #[test]
@@ -495,9 +530,9 @@ mod tests {
         let mut e = engine();
         let now = Instant::now();
         e.apply(update("a", AgentState::Failed), now);
-        assert!(e.frame(now, 12, 0).is_some());
+        assert!(e.frame(now, 12, 0, 0).is_some());
         e.press(36, now);
-        assert!(e.frame(now, 12, 0).is_none());
+        assert!(e.frame(now + Duration::from_millis(400), 12, 0, 0).is_none());
     }
 
     #[test]
@@ -509,6 +544,7 @@ mod tests {
             title: Some("Mouse battery is low (12)".into()),
             detail: None,
             directory: None,
+            color: None,
         };
         let now = Instant::now();
         // Without dedicated alert slots, alerts never trigger agent-only rules or evict agent NeedsYou.
@@ -518,6 +554,9 @@ mod tests {
         }
         e.apply(alert.clone(), now);
         assert!(e.any_alert());
+        assert!(!e.has_urgent_overflow(), "6 urgent agents fit in 6 slots");
+        e.apply(update("g", AgentState::NeedsYou), now);
+        assert!(e.has_urgent_overflow(), "7th urgent agent overflows the 6 slots");
         assert!(!e.assigned.iter().flatten().any(|(src, _)| src == "hardpoint"), "an alert must not evict urgent agents");
 
         // With a dedicated alert slot, alerts route there without touching agent slots.
@@ -538,9 +577,25 @@ mod tests {
         let cfg = Config::parse(&format!("{EXAMPLE}\n[lighting.layers]\n\"1\" = \"#082040\"\n")).unwrap();
         let e = Engine::new(cfg, test_board());
         let now = Instant::now();
-        assert!(e.frame(now, 12, 0).is_none(), "layer 0 still releases when idle");
-        let frame = e.frame(now, 12, 1).expect("configured non-zero layer tints the board");
+        assert!(e.frame(now, 12, 0, 0).is_none(), "layer 0 still releases when idle");
+        let frame = e.frame(now, 12, 0, 1).expect("configured non-zero layer tints the board");
         assert_eq!(frame[led(&e, 15) as usize], Rgb::new(0x08, 0x20, 0x40).scale(0.8));
+    }
+
+    #[test]
+    fn fixed_slots_respect_idle_release_by_default_and_base_night_blends() {
+        let base = EXAMPLE.replace("[lighting]", "[lighting]\nbase_night = \"#201000\"");
+        let cfg = Config::parse(&format!(
+            "{base}\n[[slot]]\nkey = 7\nkind = \"fixed\"\npressable = true\ncolor = \"#00c8c8\"\ncommand = \"true\"\n"
+        ))
+        .unwrap();
+        let mut e = Engine::new(cfg, test_board());
+        let now = Instant::now();
+        assert!(e.frame(now, 12, 0, 0).is_none(), "fixed slot does not lock idle=release when fixed_holds_idle is false");
+        e.apply(update("a", AgentState::Running), now);
+        let night_frame = e.frame(now, 23, 0, 0).unwrap();
+        assert_eq!(night_frame[led(&e, 15) as usize], Rgb::new(0x20, 0x10, 0x00).scale(0.35));
+        assert_eq!(night_frame[led(&e, 7) as usize], Rgb::new(0x00, 0xc8, 0xc8).scale(0.35));
     }
 
     #[test]

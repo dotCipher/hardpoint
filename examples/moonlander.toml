@@ -43,6 +43,8 @@ alert = "#c040ff"
 # needs_you = 1
 # waiting = 2
 # alert = 3
+# mic = 4
+# overflow = 5
 
 # Dedicated physical Approve/Keep and Decline keys for Hardpoint's gatekeeper.
 # Choose keys you never type on (run `hardpoint heatmap` to find unused keys).

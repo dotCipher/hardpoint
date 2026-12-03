@@ -132,7 +132,7 @@ impl Client {
         if self.cfg.roots_only && !root {
             return Ok(());
         }
-        let update = AgentUpdate { source: SOURCE.into(), session: id.into(), state, title, detail, directory };
+        let update = AgentUpdate { source: SOURCE.into(), session: id.into(), state, title, detail, directory, color: None };
         bus.send(BusEvent::Agent(update)).map_err(|_| anyhow!("bus closed"))
     }
 

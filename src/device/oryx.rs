@@ -161,7 +161,9 @@ impl Device for OryxDevice {
         let mut events = std::mem::take(&mut self.pending);
         let mut wait = timeout_ms;
         while let Some(packet) = self.read(wait)? {
-            if let Some(event) = decode(&packet) {
+            if packet[0] == EVT_ERROR {
+                eprintln!("keyboard returned firmware error code {}", packet[1]);
+            } else if let Some(event) = decode(&packet) {
                 events.push(event);
             }
             wait = 0;

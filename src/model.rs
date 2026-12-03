@@ -36,6 +36,12 @@ impl Rgb {
     pub fn hex(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
+
+    pub fn lerp(self, other: Rgb, t: f32) -> Rgb {
+        let t = t.clamp(0.0, 1.0);
+        let ch = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+        Rgb::new(ch(self.r, other.r), ch(self.g, other.g), ch(self.b, other.b))
+    }
 }
 
 impl Serialize for Rgb {
@@ -89,6 +95,9 @@ pub struct AgentUpdate {
     pub detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
+    /// Optional custom colour override (used by device-watch alerts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Rgb>,
 }
 
 #[derive(Clone, Debug)]

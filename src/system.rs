@@ -250,6 +250,60 @@ pub fn write(source: &str, field: &str, value: &Value) -> Result<(), String> {
     }
 }
 
+/// Whether any audio input (microphone) is actively capturing on this computer.
+/// Presence-only boolean: never records audio or identifies apps/devices.
+#[cfg(target_os = "macos")]
+pub fn mic_active() -> bool {
+    #[repr(C)]
+    struct PropAddr {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+    #[link(name = "CoreAudio", kind = "framework")]
+    extern "C" {
+        fn AudioObjectGetPropertyDataSize(obj: u32, addr: *const PropAddr, qsize: u32, qdata: *const u8, out_size: *mut u32) -> i32;
+        fn AudioObjectGetPropertyData(obj: u32, addr: *const PropAddr, qsize: u32, qdata: *const u8, io_size: *mut u32, out_data: *mut u8) -> i32;
+    }
+    const SYSTEM_OBJ: u32 = 1;
+    const DEVICES: u32 = u32::from_be_bytes(*b"dev#");
+    const STREAMS: u32 = u32::from_be_bytes(*b"stm#");
+    const RUNNING: u32 = u32::from_be_bytes(*b"gone");
+    const GLOBAL: u32 = u32::from_be_bytes(*b"glob");
+    const INPUT: u32 = u32::from_be_bytes(*b"inpt");
+
+    unsafe {
+        let addr = PropAddr { selector: DEVICES, scope: GLOBAL, element: 0 };
+        let mut size = 0u32;
+        if AudioObjectGetPropertyDataSize(SYSTEM_OBJ, &addr, 0, std::ptr::null(), &mut size) != 0 || size < 4 {
+            return false;
+        }
+        let mut devs = vec![0u32; (size as usize) / 4];
+        if AudioObjectGetPropertyData(SYSTEM_OBJ, &addr, 0, std::ptr::null(), &mut size, devs.as_mut_ptr() as *mut u8) != 0 {
+            return false;
+        }
+        for dev in devs {
+            let streams = PropAddr { selector: STREAMS, scope: INPUT, element: 0 };
+            let mut s_size = 0u32;
+            if AudioObjectGetPropertyDataSize(dev, &streams, 0, std::ptr::null(), &mut s_size) != 0 || s_size == 0 {
+                continue;
+            }
+            let running = PropAddr { selector: RUNNING, scope: INPUT, element: 0 };
+            let mut val = 0u32;
+            let mut v_size = 4u32;
+            if AudioObjectGetPropertyData(dev, &running, 0, std::ptr::null(), &mut v_size, &mut val as *mut u32 as *mut u8) == 0 && val != 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn mic_active() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

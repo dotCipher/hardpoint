@@ -156,6 +156,12 @@ enum Command {
         layout: Option<String>,
         #[arg(long)]
         json: bool,
+        /// Temporarily paint the heatmap onto the keyboard through the running daemon, then undo it.
+        #[arg(long)]
+        light: bool,
+        /// How long to show --light before putting the lights back.
+        #[arg(long, default_value_t = 10)]
+        secs: u64,
     },
     /// Read-only workstation preflight across attached devices through the running daemon.
     Preflight {
@@ -173,7 +179,7 @@ fn main() -> Result<()> {
         Command::Probe { secs, show_keys } => probe(&catalog()?, secs, show_keys),
         Command::Identify { pattern, config, secs, color } => identify(&catalog()?, pattern, config, secs, &color),
         Command::Emit { source, session, state, title, detail, directory } => {
-            send(Request::Agent(AgentUpdate { source, session, state, title, detail, directory }))
+            send(Request::Agent(AgentUpdate { source, session, state, title, detail, directory, color: None }))
         }
         Command::Gone { source, session } => send(Request::Gone { source, session }),
         Command::Press { key } => send(Request::Press { key }),
@@ -204,7 +210,7 @@ fn main() -> Result<()> {
         }
         Command::Keep { change } => by_a_person(Request::Keep { change }),
         Command::Approve { change } => by_a_person(Request::Approve { change }),
-        Command::Heatmap { days, layout, json } => heatmap(&catalog()?, days, layout.as_deref(), json),
+        Command::Heatmap { days, layout, json, light, secs } => heatmap(&catalog()?, days, layout.as_deref(), json, light, secs),
         Command::Preflight { json } => preflight(json),
     }
 }
@@ -585,7 +591,7 @@ fn inventory(catalog: &Catalog, json: bool) -> Result<()> {
     for f in found.iter().filter(|f| f.card.is_none()) {
         println!("  {}  {}", ids(f), f.seen.name);
     }
-    println!("\nDisplays, audio devices and things on the home network are not looked for yet.");
+    println!("\nAudio devices and things on the home network are not looked for yet.");
     Ok(())
 }
 
@@ -708,9 +714,10 @@ fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
-fn hour() -> u32 {
+fn local_hm() -> (u32, u32) {
     use chrono::Timelike;
-    chrono::Local::now().hour()
+    let now = chrono::Local::now();
+    (now.hour(), now.minute())
 }
 
 fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>) -> Result<()> {
@@ -825,6 +832,7 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                         title: Some(format!("{said} ({})", reading.map(|v| v.to_string()).unwrap_or_default())),
                         detail: None,
                         directory: None,
+                        color: watch.color,
                     })
                 } else {
                     BusEvent::Gone { source: "hardpoint".into(), session }
@@ -867,6 +875,19 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
     let mut source_ok: std::collections::BTreeMap<String, bool> = Default::default();
     let mut last_open: Option<Instant> = None;
     let mut last_open_error = String::new();
+    // Optional live microphone presence polling for `[status_leds] mic`.
+    let mic_live = Arc::new(AtomicBool::new(false));
+    if cfg.status_leds.mic.is_some() && backend != Backend::Dry {
+        let mic_live = mic_live.clone();
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                mic_live.store(system::mic_active(), Ordering::Relaxed);
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+    }
+    let mut dirty = true;
     let mut last_frame = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
     let mut last_flush = Instant::now();
     let started = Instant::now();
@@ -925,7 +946,12 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                 Ok(events) => {
                     for event in events {
                         match event {
-                            DeviceEvent::Layer(l) => layer = l,
+                            DeviceEvent::Layer(l) => {
+                                if layer != l {
+                                    layer = l;
+                                    dirty = true;
+                                }
+                            }
                             DeviceEvent::KeyUp { .. } => {}
                             DeviceEvent::KeyDown { row, col } => {
                                 presses += 1;
@@ -944,6 +970,7 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                                         Ok(change) => eprintln!("change {} ({} on {}): a person said yes", change.id, change.capability, change.device),
                                         Err(error) => eprintln!("change {}: {error}", waiting.id),
                                     }
+                                    dirty = true;
                                     continue;
                                 }
                                 if let (Some(_), Some(waiting)) = (decline_key.filter(|k| k.row == row && k.col == col), gate.waiting(now)) {
@@ -952,9 +979,11 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                                         Ok(change) => eprintln!("change {} ({} on {}): a person said no", change.id, change.capability, change.device),
                                         Err(error) => eprintln!("change {}: {error}", waiting.id),
                                     }
+                                    dirty = true;
                                     continue;
                                 }
                                 if let Some(action) = engine.press_matrix(row, col, now) {
+                                    dirty = true;
                                     run_action(action);
                                 }
                             }
@@ -966,10 +995,17 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
 
         while let Ok(event) = rx.try_recv() {
             match event {
-                BusEvent::Agent(update) => engine.apply(update, now),
-                BusEvent::Gone { source, session } => engine.gone(&source, &session),
+                BusEvent::Agent(update) => {
+                    engine.apply(update, now);
+                    dirty = true;
+                }
+                BusEvent::Gone { source, session } => {
+                    engine.gone(&source, &session);
+                    dirty = true;
+                }
                 BusEvent::Press(key) => {
                     if let Some(action) = engine.press(key, now) {
+                        dirty = true;
                         run_action(action);
                     }
                 }
@@ -1005,7 +1041,13 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
             }
         }
 
-        if lost.is_none() && last_frame.elapsed() >= Duration::from_millis(80) {
+        let frame_step = if engine.is_animating(now) || gate.waiting(now).is_some() {
+            Duration::from_millis(33)
+        } else {
+            Duration::from_millis(100)
+        };
+        if lost.is_none() && (dirty || last_frame.elapsed() >= frame_step) {
+            dirty = false;
             last_frame = Instant::now();
             engine.expire(now);
             {
@@ -1079,8 +1121,10 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                     answers.push((key.led, cfg.colors.failed.scale(pulse)));
                 }
             }
-            let frame = compose(engine.frame(now, hour(), layer), &lights, &board, &slot_leds, &answers);
-            let desired_status = desired_status_leds(&cfg.status_leds, &engine, waiting.is_some(), &lights.status);
+            let (h, m) = local_hm();
+            let frame = compose(engine.frame(now, h, m, layer), &lights, &board, &slot_leds, &answers);
+            let mic_on = mic_live.load(Ordering::Relaxed);
+            let desired_status = desired_status_leds(&cfg.status_leds, &engine, waiting.is_some(), mic_on, &lights.status);
             if let Some(d) = dev.as_mut() {
                 if let Err(e) = render(d.as_mut(), &frame, &mut sent) {
                     lost = Some(e);
@@ -1094,6 +1138,8 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
             status["lighting"] = serde_json::json!(if frame.is_some() { "hardpoint" } else { "firmware" });
             status["layer"] = serde_json::json!(layer);
             status["presses_seen"] = serde_json::json!(presses);
+            status["mic_active"] = serde_json::json!(mic_on);
+            status["urgent_overflow"] = serde_json::json!(engine.has_urgent_overflow());
             status["sources"] = serde_json::json!(source_ok);
             status["telemetry_today"] = serde_json::json!(telemetry.as_ref().map(|t| t.total()));
             status["waiting_for_an_answer"] = json!(waiting.map(explain));
@@ -1178,8 +1224,8 @@ fn render(dev: &mut dyn Device, frame: &Option<Vec<Rgb>>, sent: &mut Option<Vec<
 
 /// Desired state of the 6 separate hardware status LEDs, or `None` when
 /// firmware should control them (no configured mappings active and no MCP overrides).
-fn desired_status_leds(cfg: &config::StatusLedsCfg, engine: &Engine, gate_waiting: bool, overrides: &BTreeMap<u8, bool>) -> Option<[bool; 6]> {
-    let any_cfg = [cfg.running, cfg.needs_you, cfg.waiting, cfg.alert].into_iter().any(|x| x.is_some());
+fn desired_status_leds(cfg: &config::StatusLedsCfg, engine: &Engine, gate_waiting: bool, mic_active: bool, overrides: &BTreeMap<u8, bool>) -> Option<[bool; 6]> {
+    let any_cfg = [cfg.running, cfg.needs_you, cfg.waiting, cfg.alert, cfg.mic, cfg.overflow].into_iter().any(|x| x.is_some());
     if !any_cfg && overrides.is_empty() {
         return None;
     }
@@ -1195,6 +1241,12 @@ fn desired_status_leds(cfg: &config::StatusLedsCfg, engine: &Engine, gate_waitin
     }
     if let Some(i) = cfg.alert {
         state[i as usize] = engine.any_alert();
+    }
+    if let Some(i) = cfg.mic {
+        state[i as usize] = mic_active;
+    }
+    if let Some(i) = cfg.overflow {
+        state[i as usize] = engine.has_urgent_overflow();
     }
     for (&i, &on) in overrides {
         if (i as usize) < 6 {
@@ -1223,10 +1275,56 @@ fn render_status_leds(dev: &mut dyn Device, desired: &Option<[bool; 6]>, sent: &
     dev.flush()
 }
 
-fn heatmap(catalog: &Catalog, days: Option<usize>, layout: Option<&str>, as_json: bool) -> Result<()> {
+fn heat_color(count: u64, max_count: u64) -> Rgb {
+    if count == 0 {
+        return Rgb::new(0x00, 0x48, 0xff); // cold blue = completely unused
+    }
+    let t = (((count + 1) as f64).ln() / ((max_count.max(1) + 1) as f64).ln()).clamp(0.0, 1.0) as f32;
+    let stops = [
+        Rgb::new(0x00, 0xd0, 0x80), // low: emerald/teal
+        Rgb::new(0xff, 0xb0, 0x00), // medium: amber
+        Rgb::new(0xff, 0x20, 0x20), // hot: red
+    ];
+    if t < 0.5 {
+        stops[0].lerp(stops[1], t * 2.0)
+    } else {
+        stops[1].lerp(stops[2], (t - 0.5) * 2.0)
+    }
+}
+
+fn heatmap(catalog: &Catalog, days: Option<usize>, layout: Option<&str>, as_json: bool, light: bool, secs: u64) -> Result<()> {
     let (cfg, _) = Config::load(None)?;
     let board = pick_board(catalog, &cfg.device.card, false)?;
     let summary = telemetry::summarize(&config::state_dir().join("telemetry"), &board, layout, days)?;
+    if light {
+        let max_count = summary.counts.iter().copied().max().unwrap_or(1);
+        let mut map = serde_json::Map::new();
+        for key in &board.keys {
+            let c = heat_color(summary.counts[key.index as usize], max_count);
+            map.insert(key.index.to_string(), json!(c.hex()));
+        }
+        let sock = config::socket_path();
+        let reply = source::socket::request(
+            &sock,
+            &Request::Propose { device: board.card.clone(), capability: "light.per_key".into(), value: Value::Object(map) },
+        )?;
+        if reply["ok"].as_bool() != Some(true) {
+            bail!("daemon refused heatmap preview: {}", reply["error"].as_str().unwrap_or("unknown error"));
+        }
+        let id = reply["result"]["id"].as_u64().ok_or_else(|| anyhow!("missing change id"))?;
+        eprintln!("showing heatmap on {} for {}s (blue=unused, green=low, amber=med, red=hot)...", board.card, secs);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let c_flag = cancel.clone();
+        let _ = ctrlc::set_handler(move || c_flag.store(true, Ordering::SeqCst));
+        let deadline = Instant::now() + Duration::from_secs(secs.clamp(1, 60));
+        while Instant::now() < deadline && !cancel.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = source::socket::request(&sock, &Request::Undo { change: id });
+        if !as_json {
+            return Ok(());
+        }
+    }
     if as_json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
         return Ok(());

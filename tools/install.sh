@@ -35,7 +35,23 @@ fi
 cp "$here/target/release/hardpoint" "$dest.new"
 mv "$dest.new" "$dest"
 case "$dest" in
-    *.app/Contents/MacOS/*) codesign --force --sign - "${dest%/Contents/MacOS/*}" >/dev/null 2>&1 || true ;;
+    *.app/Contents/MacOS/*)
+        app="${dest%/Contents/MacOS/*}"
+        if [ -f "$here/packaging/Hardpoint.icns" ] && [ -d "$app/Contents/Resources" ]; then
+            cp "$here/packaging/Hardpoint.icns" "$app/Contents/Resources/Hardpoint.icns"
+        fi
+        identity="${HARDPOINT_CODESIGN_IDENTITY:-}"
+        if [ -z "$identity" ] && command -v security >/dev/null 2>&1; then
+            if security find-identity -p codesigning 2>/dev/null | grep -Fq '"Hardpoint Local"'; then
+                identity="Hardpoint Local"
+            fi
+        fi
+        if [ -n "$identity" ]; then
+            codesign --force --deep --sign "$identity" "$app" >/dev/null 2>&1 || codesign --force --sign - "$app" >/dev/null 2>&1 || true
+        else
+            codesign --force --sign - "$app" >/dev/null 2>&1 || true
+        fi
+        ;;
 esac
 
 # Put the catalog in place in one move, keeping the one before it.

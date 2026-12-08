@@ -175,8 +175,16 @@ pub fn program() -> Result<String> {
     save(&installed)?;
     let mut said = format!("the program was rebuilt and put at {}. Restart the daemon to use it: `hardpoint service restart`.", here.display());
     if let Some(app) = app_of(&here) {
-        sign(app);
-        said += " macOS ties permissions to the exact program, so it may ask you to grant them again.";
+        let _ = std::fs::create_dir_all(app.join("Contents/Resources"));
+        let _ = std::fs::write(app.join("Contents/Resources/Hardpoint.icns"), ICON);
+        match sign(app) {
+            Some(identity) => {
+                said += &format!(" Signed with \"{identity}\" so macOS permissions are preserved across rebuilds.");
+            }
+            None => {
+                said += " Signed ad-hoc; macOS ties ad-hoc permissions to the exact build, so it may ask you to re-add Hardpoint.app in Input Monitoring.";
+            }
+        }
     }
     Ok(said)
 }
@@ -188,10 +196,51 @@ const LABEL: &str = "hardpoint.daemon";
 /// The mark, as macOS wants it. Drawn by tools/build.py from the same shapes as the site's.
 const ICON: &[u8] = include_bytes!("../packaging/Hardpoint.icns");
 
-fn sign(app: &Path) {
-    // Signed for this machine only. macOS ties a permission to the signature,
-    // so it may ask again after the program is rebuilt.
-    let _ = run("codesign", &["--force", "--sign", "-", &app.to_string_lossy()]);
+/// Look for a stable macOS code-signing identity so permissions survive rebuilds:
+/// 1. `HARDPOINT_CODESIGN_IDENTITY` env var (exact identity name or SHA-1 hash)
+/// 2. A local self-signed `"Hardpoint Local"` identity in the user's keychain
+/// Returns `None` when none is present (caller falls back to ad-hoc `-`).
+fn signing_identity() -> Option<String> {
+    if let Ok(explicit) = std::env::var("HARDPOINT_CODESIGN_IDENTITY") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() && trimmed != "-" {
+            return Some(trimmed.to_string());
+        }
+    }
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    // Check both trusted (`-v`) and user-local code-signing identities named "Hardpoint Local".
+    for args in [&["find-identity", "-v", "-p", "codesigning"][..], &["find-identity", "-p", "codesigning"][..]] {
+        let Ok(out) = Command::new("security").args(args).output() else { continue };
+        if !out.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            if let (Some(start), Some(end)) = (line.find('"'), line.rfind('"')) {
+                if end > start {
+                    let name = &line[start + 1..end];
+                    if name == "Hardpoint Local" {
+                        return Some(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn sign(app: &Path) -> Option<String> {
+    let target = app.to_string_lossy();
+    if let Some(identity) = signing_identity() {
+        if run("codesign", &["--force", "--deep", "--sign", &identity, &target]).unwrap_or(false) {
+            return Some(identity);
+        }
+    }
+    // Fallback: ad-hoc signature for this machine only.
+    let _ = run("codesign", &["--force", "--sign", "-", &target]);
+    None
 }
 
 /// The app the program lives in, if it lives in one.

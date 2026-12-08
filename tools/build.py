@@ -547,9 +547,10 @@ def mark_png(size, bleed=False):
 
 def icns():
     """The mark as a macOS icon file, so the program shows the same face in
-    the system's permission lists as on the site. It is a plain container of
-    PNGs, written directly."""
-    kinds = (("icp4", 16), ("icp5", 32), ("ic07", 128), ("ic08", 256), ("ic09", 512), ("ic11", 32), ("ic12", 64), ("ic13", 256), ("ic14", 512))
+    the system's permission lists as on the site. Uses only modern PNG-capable
+    ICNS chunk types (never legacy icp4/icp5, which recent macOS decodes as raw
+    pixel data at small sizes)."""
+    kinds = (("ic11", 32), ("ic12", 64), ("ic07", 128), ("ic08", 256), ("ic13", 256), ("ic09", 512), ("ic14", 512), ("ic10", 1024))
     drawn = {size: mark_png(size) for size in sorted({size for _, size in kinds})}
     body = b"".join(kind.encode() + struct.pack(">I", len(drawn[size]) + 8) + drawn[size] for kind, size in kinds)
     return b"icns" + struct.pack(">I", len(body) + 8) + body

@@ -1,6 +1,12 @@
 # Hardpoint's built-in settings. Nothing here is specific to a device or a
 # person. To change them, copy this file to ~/.config/hardpoint/config.toml
 # or pass --config. See examples/ for a complete setup.
+#
+# Modular configs: add `include = ["conf.d"]` (a directory of *.toml files or
+# individual paths relative to your config.toml) to compose separate modules
+# such as keyboard slots, lighting effects, watches, and rules. Tables merge
+# key-by-key, lists (`[[slot]]`, `[[watch]]`, `[[rule]]`) append, and your root
+# config.toml always overrides included values.
 
 [device]
 # auto: use the first attached keyboard the catalog describes.
@@ -42,6 +48,16 @@ flash = "#b8eeff"       # press confirmation flash (cool white avoids pink tint 
 # [lighting.layers]
 # "1" = "#081424"
 # "2" = "#180a24"
+
+# Optional composable lighting effects painted beneath active slots and gate keys
+# (agent states, alerts, and gate approvals always paint on top).
+# [lighting.effects]
+# ambient = "horizon"       # "static" | "horizon" (circadian gradient + subtle agent fleet tide)
+# quiet_while_typing = true # soften ambient wave motion while actively typing
+# mic_rim = "#5a1028"       # subtle top-row "on-air" glow while any microphone is live
+# layer_heatmap = true      # on layers > 0, weight key brightness by your own per-layer telemetry
+# key_trail = false         # subtle reactive afterglow on recently pressed physical keys
+# trail_ms = 420            # how long each key trail fades out (milliseconds, max 5000)
 
 # Optional mapping of separate hardware status indicators (0-5) to live states.
 # Works independently of the key RGB matrix.

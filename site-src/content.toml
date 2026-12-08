@@ -464,7 +464,10 @@ keeps_title = "What stays in your own config (never baked into Hardpoint)"
 rules_title = "Guardrails it keeps"
 
 [[personalize.keeps]]
-text = "Keyboard slot layout, unused-key placement from `hardpoint heatmap --json`, dusk/dawn brightness, and `promote_done = true` (action-queue priority) for parallel agent workflows."
+text = "Keyboard slot layout, unused-key placement from `hardpoint heatmap --json`, dusk/dawn brightness, composable `[lighting.effects]` (`horizon`, `mic_rim`, `layer_heatmap`, `key_trail`), and `promote_done = true` (action-queue priority)."
+
+[[personalize.keeps]]
+text = "Modular config files via `include = [\"conf.d\"]` so keyboard slots, lighting effects, watches, and rules compose cleanly in your own dotfiles."
 
 [[personalize.keeps]]
 text = "Separate physical gatekeeper keys (`[gate]` `key` and `decline_key`) kept apart from agent session slots."

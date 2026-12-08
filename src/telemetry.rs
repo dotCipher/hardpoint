@@ -140,6 +140,48 @@ pub fn summarize(dir: &Path, board: &Board, layout: Option<&str>, days: Option<u
     })
 }
 
+/// Aggregate per-layer press counts (`counts[layer][key_index]`) for the active
+/// board/layout, used by telemetry-guided smart layer lighting.
+pub fn layer_counts(dir: &Path, board: &Board, layout: Option<&str>) -> Vec<Vec<u64>> {
+    let mut entries: Vec<Day> = Vec::new();
+    if let Ok(read) = std::fs::read_dir(dir) {
+        for entry in read.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "json") {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    if let Ok(day) = serde_json::from_str::<Day>(&text) {
+                        let same_keys = day.layers.first().is_none_or(|l| l.len() == board.keys.len());
+                        let board_matches =
+                            day.board == board.card || (same_keys && !day.board.is_empty() && board.card.contains(&day.board));
+                        if board_matches && layout.is_none_or(|want| day.layout == want) {
+                            entries.push(day);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    entries.sort_by(|a, b| a.date.cmp(&b.date).then(a.layout.cmp(&b.layout)));
+    let chosen_layout = layout.map(str::to_string).unwrap_or_else(|| entries.last().unwrap().layout.clone());
+    entries.retain(|d| d.layout == chosen_layout);
+    let key_count = board.keys.len();
+    let mut out: Vec<Vec<u64>> = Vec::new();
+    for day in &entries {
+        for (layer, arr) in day.layers.iter().enumerate() {
+            if out.len() <= layer {
+                out.resize(layer + 1, vec![0; key_count]);
+            }
+            for (i, &n) in arr.iter().take(key_count).enumerate() {
+                out[layer][i] += n;
+            }
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Day {
     pub date: String,

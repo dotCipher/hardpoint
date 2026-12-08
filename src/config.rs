@@ -242,6 +242,55 @@ pub enum IdleMode {
     Hold,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AmbientMode {
+    #[default]
+    Static,
+    Horizon,
+}
+
+/// Optional composable lighting effects layered beneath active slots and gate keys.
+/// Signal (agent states, alerts, and gate approvals) always paints on top.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct EffectsCfg {
+    /// Background surface: "static" (flat base) or "horizon" (circadian gradient + subtle agent fleet tide).
+    pub ambient: AmbientMode,
+    /// Optional top-edge horizon tint during day (defaults to a subtle cool indigo lift).
+    pub horizon_day: Option<Rgb>,
+    /// Optional top-edge horizon tint at night (defaults to a subtle warm ember lift).
+    pub horizon_night: Option<Rgb>,
+    /// Soften ambient wave motion while actively typing, easing back in when hands pause.
+    pub quiet_while_typing: bool,
+    /// Optional subtle top-row "on-air" glow while any microphone is live.
+    pub mic_rim: Option<Rgb>,
+    /// On layers > 0, weight key brightness by your own aggregate per-layer telemetry counts.
+    pub layer_heatmap: bool,
+    /// Subtle reactive afterglow on recently pressed physical keys.
+    pub key_trail: bool,
+    /// Optional key-trail accent colour (defaults to a calm day/night-matched tint).
+    pub trail_color: Option<Rgb>,
+    /// How long each key's reactive trail fades out in milliseconds (default 420).
+    pub trail_ms: u64,
+}
+
+impl Default for EffectsCfg {
+    fn default() -> Self {
+        Self {
+            ambient: AmbientMode::Static,
+            horizon_day: None,
+            horizon_night: None,
+            quiet_while_typing: true,
+            mic_rim: None,
+            layer_heatmap: false,
+            key_trail: false,
+            trail_color: None,
+            trail_ms: 420,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lighting {
@@ -264,6 +313,9 @@ pub struct Lighting {
     /// Optional base tint per keyboard layer number (e.g. "1" = "#081424").
     #[serde(default)]
     pub layers: std::collections::BTreeMap<String, Rgb>,
+    /// Composable ambient, mic-rim, smart-layer, and key-trail effects.
+    #[serde(default)]
+    pub effects: EffectsCfg,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -349,29 +401,111 @@ impl Config {
     /// A config file only has to say what differs from the built-in
     /// settings: it is laid over them, table by table.
     pub fn parse(text: &str) -> Result<Config> {
-        fn lay(under: &mut toml::Value, over: toml::Value) {
+        Self::parse_with_base(text, None)
+    }
+
+    /// Parse a config file and resolve any modular `include = [...]` files or
+    /// directories relative to `base_dir`. Included fragments compose cleanly:
+    /// tables merge key-by-key, list sections (`[[slot]]`, `[[watch]]`,
+    /// `[[rule]]`, `[[stricter]]`) append in order, and the including file
+    /// always wins on scalar overrides.
+    pub fn parse_with_base(text: &str, base_dir: Option<&Path>) -> Result<Config> {
+        fn lay(under: &mut toml::Value, over: toml::Value, append_arrays: bool) {
             match (under, over) {
                 (toml::Value::Table(under), toml::Value::Table(over)) => {
                     for (key, value) in over {
                         match under.get_mut(&key) {
-                            Some(slot) => lay(slot, value),
+                            Some(slot) => lay(slot, value, append_arrays),
                             None => {
                                 under.insert(key, value);
                             }
                         }
                     }
                 }
+                (toml::Value::Array(under), toml::Value::Array(over)) if append_arrays => {
+                    under.extend(over);
+                }
                 (slot, value) => *slot = value,
             }
         }
+
+        fn load_value(
+            text: &str,
+            base_dir: Option<&Path>,
+            depth: usize,
+            seen: &mut std::collections::HashSet<PathBuf>,
+        ) -> Result<toml::Value> {
+            if depth > 8 {
+                bail!("config `include` nesting is too deep (maximum 8 levels)");
+            }
+            let mut value: toml::Value = toml::from_str(text)?;
+            let includes = match value.as_table_mut().and_then(|t| t.remove("include")) {
+                None => Vec::new(),
+                Some(toml::Value::Array(items)) => items
+                    .into_iter()
+                    .map(|v| match v {
+                        toml::Value::String(s) => Ok(s),
+                        _ => bail!("every entry in `include` must be a file or directory path string"),
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+                Some(_) => bail!("`include` must be a list of file or directory paths"),
+            };
+            if includes.is_empty() {
+                return Ok(value);
+            }
+            let mut composed = toml::Value::Table(toml::map::Map::new());
+            for entry in includes {
+                let raw = PathBuf::from(&entry);
+                let target = if raw.is_absolute() {
+                    raw
+                } else {
+                    let Some(dir) = base_dir else {
+                        bail!("relative `include` ({entry:?}) needs a config file path on disk");
+                    };
+                    dir.join(raw)
+                };
+                let files: Vec<PathBuf> = if target.is_dir() {
+                    let mut entries = std::fs::read_dir(&target)
+                        .with_context(|| format!("reading include directory {}", target.display()))?
+                        .filter_map(|e| e.ok().map(|e| e.path()))
+                        .filter(|p| p.is_file() && p.extension().is_some_and(|ext| ext == "toml"))
+                        .collect::<Vec<_>>();
+                    entries.sort();
+                    entries
+                } else {
+                    vec![target]
+                };
+                for file in files {
+                    let canonical = file
+                        .canonicalize()
+                        .with_context(|| format!("reading included config {}", file.display()))?;
+                    if !seen.insert(canonical.clone()) {
+                        bail!("circular or duplicate config include: {}", file.display());
+                    }
+                    let child_text = std::fs::read_to_string(&canonical)
+                        .with_context(|| format!("reading included config {}", file.display()))?;
+                    let child = load_value(&child_text, canonical.parent(), depth + 1, seen)
+                        .with_context(|| format!("in {}", file.display()))?;
+                    lay(&mut composed, child, true);
+                }
+            }
+            lay(&mut composed, value, true);
+            Ok(composed)
+        }
+
         let mut merged: toml::Value = toml::from_str(DEFAULT_CONFIG)?;
-        lay(&mut merged, toml::from_str(text)?);
+        let mut seen = std::collections::HashSet::new();
+        let user = load_value(text, base_dir, 0, &mut seen)?;
+        lay(&mut merged, user, false);
         let cfg: Config = merged.try_into()?;
         if cfg.brightness.night_start >= 24 || cfg.brightness.night_end >= 24 {
             bail!("brightness.night_start and night_end must be hours from 0 to 23");
         }
         if cfg.brightness.ramp_mins > 180 {
             bail!("brightness.ramp_mins must be at most 180 minutes");
+        }
+        if cfg.lighting.effects.trail_ms > 5000 {
+            bail!("lighting.effects.trail_ms must be at most 5000 milliseconds");
         }
         for rule in &cfg.rule {
             let timed = rule.at.as_deref().map(|at| {
@@ -440,12 +574,18 @@ impl Config {
     pub fn load(explicit: Option<&Path>) -> Result<(Config, String)> {
         if let Some(path) = explicit {
             let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-            return Ok((Config::parse(&text).with_context(|| format!("in {}", path.display()))?, path.display().to_string()));
+            return Ok((
+                Config::parse_with_base(&text, path.parent()).with_context(|| format!("in {}", path.display()))?,
+                path.display().to_string(),
+            ));
         }
         let user = config_dir().join("config.toml");
         if user.exists() {
             let text = std::fs::read_to_string(&user).with_context(|| format!("reading {}", user.display()))?;
-            return Ok((Config::parse(&text).with_context(|| format!("in {}", user.display()))?, user.display().to_string()));
+            return Ok((
+                Config::parse_with_base(&text, user.parent()).with_context(|| format!("in {}", user.display()))?,
+                user.display().to_string(),
+            ));
         }
         Ok((Config::parse(DEFAULT_CONFIG)?, "built-in defaults".to_string()))
     }
@@ -567,5 +707,64 @@ mod tests {
         assert_eq!(ok.gate.decline_key, Some(70));
         assert_eq!(ok.status_leds.waiting, Some(2));
         assert_eq!(ok.slots[0].kind, SlotKind::Alert);
+    }
+
+    #[test]
+    fn lighting_effects_parse_and_validate() {
+        let def = Config::parse("").unwrap();
+        assert_eq!(def.lighting.effects.ambient, AmbientMode::Static);
+        assert!(def.lighting.effects.quiet_while_typing);
+        assert!(!def.lighting.effects.layer_heatmap);
+        assert!(!def.lighting.effects.key_trail);
+        assert_eq!(def.lighting.effects.trail_ms, 420);
+
+        let custom = Config::parse(
+            "[lighting.effects]\nambient = \"horizon\"\nmic_rim = \"#5a1028\"\nlayer_heatmap = true\nkey_trail = true\ntrail_ms = 350\n",
+        )
+        .unwrap();
+        assert_eq!(custom.lighting.effects.ambient, AmbientMode::Horizon);
+        assert_eq!(custom.lighting.effects.mic_rim, Some(Rgb::new(0x5a, 0x10, 0x28)));
+        assert!(custom.lighting.effects.layer_heatmap);
+        assert!(custom.lighting.effects.key_trail);
+        assert_eq!(custom.lighting.effects.trail_ms, 350);
+
+        assert!(Config::parse("[lighting.effects]\ntrail_ms = 9000\n").is_err());
+    }
+
+    #[test]
+    fn modular_includes_compose_tables_and_lists() {
+        let dir = std::env::temp_dir().join(format!("hardpoint-cfg-test-{}", std::process::id()));
+        let conf_d = dir.join("conf.d");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&conf_d).unwrap();
+        std::fs::write(
+            conf_d.join("10-slots.toml"),
+            "[[slot]]\nkey = 36\nkind = \"agent\"\npressable = true\n",
+        )
+        .unwrap();
+        std::fs::write(
+            conf_d.join("20-effects.toml"),
+            "[lighting]\npromote_done = true\n[lighting.effects]\nambient = \"horizon\"\nkey_trail = true\n[[slot]]\nkey = 6\nkind = \"alert\"\npressable = true\n",
+        )
+        .unwrap();
+        let main_path = dir.join("config.toml");
+        std::fs::write(
+            &main_path,
+            "include = [\"conf.d\"]\n[lighting.effects]\nkey_trail = false\n",
+        )
+        .unwrap();
+        let (cfg, _) = Config::load(Some(&main_path)).unwrap();
+        assert_eq!(cfg.slots.len(), 2, "slots append across included fragments");
+        assert!(cfg.lighting.promote_done);
+        assert_eq!(cfg.lighting.effects.ambient, AmbientMode::Horizon);
+        assert!(!cfg.lighting.effects.key_trail, "root config overrides included scalar");
+
+        // Circular include is rejected cleanly.
+        let cyc_a = dir.join("a.toml");
+        let cyc_b = dir.join("b.toml");
+        std::fs::write(&cyc_a, "include = [\"b.toml\"]\n").unwrap();
+        std::fs::write(&cyc_b, "include = [\"a.toml\"]\n").unwrap();
+        assert!(Config::load(Some(&cyc_a)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

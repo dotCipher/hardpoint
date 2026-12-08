@@ -2,7 +2,7 @@
 //! key presses into actions. It has no I/O, so it is tested directly.
 
 use crate::board::Board;
-use crate::config::{Config, IdleMode, SlotKind};
+use crate::config::{AmbientMode, Config, IdleMode, SlotKind};
 use crate::model::{AgentState, AgentUpdate, Rgb};
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -59,6 +59,14 @@ pub struct Engine {
     assigned: Vec<Option<(String, String)>>,
     /// The slot key that was just pressed, so it can flash in reply.
     pressed: Option<(u8, Instant)>,
+    /// Last physical key press instant (for `quiet_while_typing`).
+    last_key_at: Option<Instant>,
+    /// Most recent physical press time per LED index (for `key_trail`).
+    key_trails: Vec<Option<Instant>>,
+    /// Aggregate per-layer press counts (`[layer][key_index]`) for `layer_heatmap`.
+    layer_counts: Vec<Vec<u64>>,
+    /// Board grid bounds `(min_x, max_x, min_y, max_y)` for spatial effects.
+    bounds: (u8, u8, u8, u8),
     started: Instant,
 }
 
@@ -70,7 +78,80 @@ const PRESS_COOLDOWN: Duration = Duration::from_millis(500);
 impl Engine {
     pub fn new(cfg: Config, board: Board) -> Engine {
         let assigned = vec![None; cfg.slots.len()];
-        Engine { cfg, board, sessions: Vec::new(), assigned, pressed: None, started: Instant::now() }
+        let led_count = board.led_count();
+        let min_x = board.keys.iter().map(|k| k.x).min().unwrap_or(0);
+        let max_x = board.keys.iter().map(|k| k.x).max().unwrap_or(1);
+        let min_y = board.keys.iter().map(|k| k.y).min().unwrap_or(0);
+        let max_y = board.keys.iter().map(|k| k.y).max().unwrap_or(1);
+        Engine {
+            cfg,
+            board,
+            sessions: Vec::new(),
+            assigned,
+            pressed: None,
+            last_key_at: None,
+            key_trails: vec![None; led_count],
+            layer_counts: Vec::new(),
+            bounds: (min_x, max_x, min_y, max_y),
+            started: Instant::now(),
+        }
+    }
+
+    /// Seed aggregate per-layer press counts from saved telemetry files so
+    /// `layer_heatmap = true` works immediately on startup.
+    pub fn set_layer_counts(&mut self, counts: Vec<Vec<u64>>) {
+        self.layer_counts = counts;
+    }
+
+    /// Record a physical key press for reactive effects (`quiet_while_typing`,
+    /// `key_trail`, and live `layer_heatmap` updates). Keeps only the latest
+    /// timestamp per LED and aggregate counts — never text or sequence order.
+    pub fn note_key_down(&mut self, row: u8, col: u8, layer: u8, now: Instant) {
+        self.last_key_at = Some(now);
+        let Some(key) = self.board.by_matrix(row, col) else { return };
+        if let Some(slot) = self.key_trails.get_mut(key.led as usize) {
+            *slot = Some(now);
+        }
+        if layer > 0 {
+            let l = layer as usize;
+            if self.layer_counts.len() <= l {
+                self.layer_counts.resize(l + 1, vec![0; self.board.keys.len()]);
+            }
+            if let Some(c) = self.layer_counts[l].get_mut(key.index as usize) {
+                *c += 1;
+            }
+        }
+    }
+
+    fn running_count(&self) -> usize {
+        self.sessions.iter().filter(|s| !s.is_alert() && s.state == AgentState::Running).count()
+    }
+
+    fn has_active_trail(&self, now: Instant) -> bool {
+        let trail = Duration::from_millis(self.cfg.lighting.effects.trail_ms);
+        if trail.is_zero() {
+            return false;
+        }
+        self.key_trails.iter().flatten().any(|&at| now.saturating_duration_since(at) < trail)
+    }
+
+    /// 0.15 while actively typing (if `quiet_while_typing = true`), smoothly
+    /// easing back to 1.0 once hands pause for ~2.7 seconds.
+    fn typing_calm(&self, now: Instant) -> f32 {
+        if !self.cfg.lighting.effects.quiet_while_typing {
+            return 1.0;
+        }
+        let Some(last) = self.last_key_at else {
+            return 1.0;
+        };
+        let elapsed = now.saturating_duration_since(last).as_secs_f32();
+        if elapsed < 1.2 {
+            0.15
+        } else if elapsed < 2.7 {
+            0.15 + 0.85 * ((elapsed - 1.2) / 1.5)
+        } else {
+            1.0
+        }
     }
 
     pub fn apply(&mut self, update: AgentUpdate, now: Instant) {
@@ -119,10 +200,20 @@ impl Engine {
         })
     }
 
-    /// Whether any currently displayed slot is actively animating (pulsing,
-    /// breathing, fading, or flashing), so the daemon can render smoothly.
-    pub fn is_animating(&self, now: Instant) -> bool {
+    /// Whether any currently displayed slot or visual effect is actively animating
+    /// (pulsing, breathing, fading, horizon tide, mic rim, or key trail).
+    pub fn is_animating(&self, now: Instant, mic_active: bool) -> bool {
         if self.pressed.is_some_and(|(_, at)| now.saturating_duration_since(at) < PRESS_FLASH) {
+            return true;
+        }
+        let fx = &self.cfg.lighting.effects;
+        if mic_active && fx.mic_rim.is_some() {
+            return true;
+        }
+        if fx.key_trail && self.has_active_trail(now) {
+            return true;
+        }
+        if fx.ambient == AmbientMode::Horizon && self.running_count() > 0 {
             return true;
         }
         self.assigned.iter().flatten().filter_map(|k| self.session(k)).any(|s| s.state != AgentState::Idle)
@@ -247,24 +338,121 @@ impl Engine {
     }
 
     /// The colour of every LED right now, or `None` when the keyboard's own
-    /// lighting should show instead.
-    pub fn frame(&self, now: Instant, hour: u32, minute: u32, layer: u8) -> Option<Vec<Rgb>> {
+    /// Compute the colour of every key on the board right now, or `None` when
+    /// lighting should be handed back to the keyboard's own firmware.
+    ///
+    /// Layers compose strictly bottom-to-top so signal always wins:
+    ///   1. Base / Living Horizon ambient (softened when typing fast)
+    ///   2. Layer tint or telemetry-guided smart layer map (when `layer > 0`)
+    ///   3. On-Air mic rim across top-edge keys (when `mic_active`)
+    ///   4. Subtle reactive key-trail on recently pressed keys
+    ///   5. Agent / Alert / Fixed slots + press flash (always on top)
+    pub fn frame(&self, now: Instant, hour: u32, minute: u32, layer: u8, mic_active: bool) -> Option<Vec<Rgb>> {
+        let fx = &self.cfg.lighting.effects;
         let any_session = self.assigned.iter().any(Option::is_some);
         let hold_for_fixed = self.cfg.lighting.fixed_holds_idle && self.cfg.slots.iter().any(|s| s.kind == SlotKind::Fixed);
         let layer_tint = self.cfg.lighting.layers.get(&layer.to_string()).copied();
-        let hold_for_layer = layer > 0 && layer_tint.is_some();
+        let hold_for_layer = layer > 0 && (layer_tint.is_some() || fx.layer_heatmap);
+        let hold_for_mic = mic_active && fx.mic_rim.is_some();
         let flashing_any = self.pressed.is_some_and(|(_, at)| now.saturating_duration_since(at) < PRESS_FLASH);
-        if !any_session && !hold_for_fixed && !hold_for_layer && !flashing_any && self.cfg.lighting.idle == IdleMode::Release {
+        if !any_session
+            && !hold_for_fixed
+            && !hold_for_layer
+            && !hold_for_mic
+            && !flashing_any
+            && self.cfg.lighting.idle == IdleMode::Release
+        {
             return None;
         }
         let level = self.cfg.brightness.at_time(hour, minute);
+        let night_w = self.cfg.brightness.night_weight(hour, minute);
         let default_base = match self.cfg.lighting.base_night {
-            Some(night_base) => self.cfg.lighting.base.lerp(night_base, self.cfg.brightness.night_weight(hour, minute)),
+            Some(night_base) => self.cfg.lighting.base.lerp(night_base, night_w),
             None => self.cfg.lighting.base,
         };
-        let base = layer_tint.unwrap_or(default_base);
-        let mut frame = vec![base.scale(level); self.board.led_count()];
         let t = now.saturating_duration_since(self.started).as_secs_f32();
+        let (min_x, max_x, min_y, max_y) = self.bounds;
+        let span_x = (max_x.saturating_sub(min_x)).max(1) as f32;
+        let span_y = (max_y.saturating_sub(min_y)).max(1) as f32;
+
+        // 1. Base / Living Horizon ambient (before final brightness scale).
+        let mut raw = vec![default_base; self.board.led_count()];
+        if fx.ambient == AmbientMode::Horizon && layer == 0 {
+            let h_day = fx.horizon_day.unwrap_or_else(|| Rgb::new(0x10, 0x1c, 0x2e));
+            let h_night = fx.horizon_night.unwrap_or_else(|| Rgb::new(0x28, 0x12, 0x06));
+            let top_tint = h_day.lerp(h_night, night_w);
+            let running = self.running_count();
+            let calm = self.typing_calm(now);
+            let fleet = (running.min(6) as f32) / 6.0;
+            let speed = 0.6 + 0.5 * fleet;
+            let tide_color = Rgb::new(0x0c, 0x30, 0x4a).lerp(Rgb::new(0x2a, 0x1c, 0x10), night_w * 0.55);
+            for key in &self.board.keys {
+                let nx = (key.x.saturating_sub(min_x) as f32) / span_x;
+                let ny = (key.y.saturating_sub(min_y) as f32) / span_y;
+                let vert = (1.0 - ny).powf(1.4);
+                let mut col = default_base.lerp(top_tint, 0.65 * vert);
+                if running > 0 {
+                    let wave = 0.5 + 0.5 * (nx * std::f32::consts::PI * 1.6 - t * speed).sin();
+                    let tide = (0.14 + 0.24 * fleet) * wave * calm;
+                    col = col.lerp(tide_color, tide);
+                }
+                raw[key.led as usize] = col;
+            }
+        }
+
+        // 2. Layer tint or Telemetry-Guided Smart Layer Map when layer > 0.
+        if layer > 0 {
+            let accent = layer_tint.unwrap_or_else(|| Rgb::new(0x18, 0x34, 0x54));
+            let counts = self.layer_counts.get(layer as usize);
+            let max_count = counts.and_then(|arr| arr.iter().copied().max()).unwrap_or(0);
+            if fx.layer_heatmap && max_count > 0 {
+                let denom = (1.0 + max_count as f32).ln().max(0.001);
+                let arr = counts.unwrap();
+                for key in &self.board.keys {
+                    let n = arr.get(key.index as usize).copied().unwrap_or(0);
+                    let weight = if n == 0 {
+                        0.16
+                    } else {
+                        0.32 + 0.68 * ((1.0 + n as f32).ln() / denom)
+                    };
+                    raw[key.led as usize] = accent.scale(weight);
+                }
+            } else if let Some(tint) = layer_tint {
+                raw.fill(tint);
+            }
+        }
+
+        // 3. On-Air Mic Rim across top-edge keys (`key.y == min_y`) while mic is live.
+        if hold_for_mic {
+            if let Some(rim_color) = fx.mic_rim {
+                let rim_pulse = 0.55 + 0.45 * (0.5 + 0.5 * (t * 2.2).sin());
+                for key in &self.board.keys {
+                    if key.y == min_y {
+                        raw[key.led as usize] = raw[key.led as usize].lerp(rim_color, 0.85 * rim_pulse);
+                    }
+                }
+            }
+        }
+
+        // 4. Subtle Reactive Key-Trail on recently pressed physical keys.
+        if fx.key_trail && fx.trail_ms > 0 {
+            let trail_secs = (fx.trail_ms as f32) / 1000.0;
+            let trail_col = fx
+                .trail_color
+                .unwrap_or_else(|| Rgb::new(0x2c, 0x58, 0x78).lerp(Rgb::new(0x5a, 0x30, 0x14), night_w));
+            for (led, at) in self.key_trails.iter().enumerate() {
+                let Some(at) = at else { continue };
+                let age = now.saturating_duration_since(*at).as_secs_f32();
+                if age < trail_secs {
+                    let u = 1.0 - (age / trail_secs);
+                    raw[led] = raw[led].lerp(trail_col, u * u * 0.85);
+                }
+            }
+        }
+
+        let mut frame: Vec<Rgb> = raw.into_iter().map(|c| c.scale(level)).collect();
+
+        // 5. Agent / Alert / Fixed slots + press flash ALWAYS paint on top.
         for (i, slot) in self.cfg.slots.iter().enumerate() {
             let Some(key) = self.board.by_index(slot.key) else { continue };
             let color = match slot.kind {
@@ -408,9 +596,9 @@ mod tests {
     fn idle_board_is_released_to_the_firmware() {
         let mut e = engine();
         let now = Instant::now();
-        assert!(e.frame(now, 12, 0, 0).is_none());
+        assert!(e.frame(now, 12, 0, 0, false).is_none());
         e.apply(update("a", AgentState::Idle), now);
-        assert!(e.frame(now, 12, 0, 0).is_none());
+        assert!(e.frame(now, 12, 0, 0, false).is_none());
     }
 
     #[test]
@@ -418,7 +606,7 @@ mod tests {
         let mut e = engine();
         let now = Instant::now();
         e.apply(update("a", AgentState::Running), now);
-        let frame = e.frame(now, 12, 0, 0).unwrap();
+        let frame = e.frame(now, 12, 0, 0, false).unwrap();
         let level = 0.8;
         assert!(frame[led(&e, 36) as usize].b >= e.cfg.colors.running.scale(level * 0.80).b);
         assert_eq!(frame[led(&e, 50) as usize], Rgb::OFF);
@@ -430,8 +618,8 @@ mod tests {
         let mut e = engine();
         let now = Instant::now();
         e.apply(update("a", AgentState::Running), now);
-        let day = e.frame(now, 12, 0, 0).unwrap()[led(&e, 36) as usize];
-        let night = e.frame(now, 23, 0, 0).unwrap()[led(&e, 36) as usize];
+        let day = e.frame(now, 12, 0, 0, false).unwrap()[led(&e, 36) as usize];
+        let night = e.frame(now, 23, 0, 0, false).unwrap()[led(&e, 36) as usize];
         assert!(night.b < day.b);
     }
 
@@ -490,15 +678,15 @@ mod tests {
         e.apply(update("a", AgentState::NeedsYou), t0);
         let i = led(&e, 36) as usize;
         let samples: std::collections::HashSet<u8> =
-            (0..12).map(|n| e.frame(t0 + Duration::from_millis(n * 100), 12, 0, 0).unwrap()[i].r).collect();
+            (0..12).map(|n| e.frame(t0 + Duration::from_millis(n * 100), 12, 0, 0, false).unwrap()[i].r).collect();
         assert!(samples.len() > 3, "expected a pulse, got {samples:?}");
 
         e.apply(update("a", AgentState::Done), t0);
-        let early = e.frame(t0, 12, 0, 0).unwrap()[i].g;
-        let late = e.frame(t0 + Duration::from_secs(15), 12, 0, 0).unwrap()[i].g;
+        let early = e.frame(t0, 12, 0, 0, false).unwrap()[i].g;
+        let late = e.frame(t0 + Duration::from_secs(15), 12, 0, 0, false).unwrap()[i].g;
         assert!(late < early);
         e.expire(t0 + Duration::from_secs(21));
-        assert!(e.frame(t0 + Duration::from_secs(21), 12, 0, 0).is_none());
+        assert!(e.frame(t0 + Duration::from_secs(21), 12, 0, 0, false).is_none());
     }
 
     #[test]
@@ -525,13 +713,13 @@ mod tests {
         let i = led(&e, 36) as usize;
         e.press(36, now);
         let flash = e.cfg.colors.flash.scale(0.8);
-        assert_eq!(e.frame(now + Duration::from_millis(100), 12, 0, 0).unwrap()[i], flash);
-        assert_ne!(e.frame(now + Duration::from_millis(500), 12, 0, 0).unwrap()[i], flash);
+        assert_eq!(e.frame(now + Duration::from_millis(100), 12, 0, 0, false).unwrap()[i], flash);
+        assert_ne!(e.frame(now + Duration::from_millis(500), 12, 0, 0, false).unwrap()[i], flash);
         // Display-only slots and ordinary keys never flash.
         e.apply(update("b", AgentState::Running), now);
         e.apply(update("c", AgentState::Running), now);
         e.press(6, now);
-        assert_ne!(e.frame(now + Duration::from_millis(100), 12, 0, 0).unwrap()[led(&e, 6) as usize], flash);
+        assert_ne!(e.frame(now + Duration::from_millis(100), 12, 0, 0, false).unwrap()[led(&e, 6) as usize], flash);
     }
 
     #[test]
@@ -539,9 +727,9 @@ mod tests {
         let mut e = engine();
         let now = Instant::now();
         e.apply(update("a", AgentState::Failed), now);
-        assert!(e.frame(now, 12, 0, 0).is_some());
+        assert!(e.frame(now, 12, 0, 0, false).is_some());
         e.press(36, now);
-        assert!(e.frame(now + Duration::from_millis(400), 12, 0, 0).is_none());
+        assert!(e.frame(now + Duration::from_millis(400), 12, 0, 0, false).is_none());
     }
 
     #[test]
@@ -586,8 +774,8 @@ mod tests {
         let cfg = Config::parse(&format!("{EXAMPLE}\n[lighting.layers]\n\"1\" = \"#082040\"\n")).unwrap();
         let e = Engine::new(cfg, test_board());
         let now = Instant::now();
-        assert!(e.frame(now, 12, 0, 0).is_none(), "layer 0 still releases when idle");
-        let frame = e.frame(now, 12, 0, 1).expect("configured non-zero layer tints the board");
+        assert!(e.frame(now, 12, 0, 0, false).is_none(), "layer 0 still releases when idle");
+        let frame = e.frame(now, 12, 0, 1, false).expect("configured non-zero layer tints the board");
         assert_eq!(frame[led(&e, 15) as usize], Rgb::new(0x08, 0x20, 0x40).scale(0.8));
     }
 
@@ -600,9 +788,9 @@ mod tests {
         .unwrap();
         let mut e = Engine::new(cfg, test_board());
         let now = Instant::now();
-        assert!(e.frame(now, 12, 0, 0).is_none(), "fixed slot does not lock idle=release when fixed_holds_idle is false");
+        assert!(e.frame(now, 12, 0, 0, false).is_none(), "fixed slot does not lock idle=release when fixed_holds_idle is false");
         e.apply(update("a", AgentState::Running), now);
-        let night_frame = e.frame(now, 23, 0, 0).unwrap();
+        let night_frame = e.frame(now, 23, 0, 0, false).unwrap();
         assert_eq!(night_frame[led(&e, 15) as usize], Rgb::new(0x20, 0x10, 0x00).scale(0.35));
         assert_eq!(night_frame[led(&e, 7) as usize], Rgb::new(0x00, 0xc8, 0xc8).scale(0.35));
     }
@@ -635,5 +823,46 @@ mod tests {
         e.apply(update("a", AgentState::NeedsYou), now);
         assert_eq!(e.assigned[0].as_ref().unwrap().1, "a");
         assert_eq!(e.assigned[1].as_ref().unwrap().1, "b");
+    }
+
+    #[test]
+    fn composable_effects_render_horizon_mic_rim_layer_heatmap_and_key_trail_under_slots() {
+        let cfg = Config::parse(&format!(
+            "{EXAMPLE}\n[lighting.layers]\n\"1\" = \"#2060c0\"\n[lighting.effects]\nambient = \"horizon\"\nmic_rim = \"#901030\"\nlayer_heatmap = true\nkey_trail = true\ntrail_color = \"#60b0ff\"\ntrail_ms = 400\n"
+        ))
+        .unwrap();
+        let mut e = Engine::new(cfg, test_board());
+        let t0 = Instant::now();
+
+        // Mic rim holds lighting while mic is live, painting top-edge keys (y == min_y) and releasing when off.
+        assert!(e.frame(t0, 12, 0, 0, false).is_none());
+        let mic_frame = e.frame(t0, 12, 0, 0, true).expect("mic_rim wakes lighting while mic is live");
+        let top_key = *e.board.keys.iter().find(|k| k.y == e.bounds.2 && k.index != 36 && k.index != 6).unwrap();
+        let bottom_key = *e.board.keys.iter().find(|k| k.y == e.bounds.3 && k.index != 36).unwrap();
+        assert!(mic_frame[top_key.led as usize].r > mic_frame[bottom_key.led as usize].r, "top row shows on-air rim");
+
+        // Living Horizon creates a vertical circadian gradient and shifts warmer at night; active slots stay on top.
+        e.apply(update("a", AgentState::Running), t0);
+        let day_frame = e.frame(t0, 12, 0, 0, false).unwrap();
+        let night_frame = e.frame(t0, 23, 0, 0, false).unwrap();
+        assert!(day_frame[top_key.led as usize].b >= day_frame[bottom_key.led as usize].b);
+        assert!(night_frame[top_key.led as usize].r >= night_frame[top_key.led as usize].b);
+        assert!(day_frame[led(&e, 36) as usize].b > 150, "active slot always paints brightly on top");
+
+        // Key trail brightens a pressed non-slot key immediately and fades back after trail_ms.
+        let sample = *e.board.by_index(15).unwrap();
+        let before = e.frame(t0, 12, 0, 0, false).unwrap()[sample.led as usize];
+        e.note_key_down(sample.row, sample.col, 0, t0);
+        let lit = e.frame(t0 + Duration::from_millis(20), 12, 0, 0, false).unwrap()[sample.led as usize];
+        let faded = e.frame(t0 + Duration::from_millis(500), 12, 0, 0, false).unwrap()[sample.led as usize];
+        assert!(lit.b > before.b, "key trail should glow right after keypress");
+        assert!(faded.b < lit.b, "key trail fades out after trail_ms");
+
+        // Telemetry-guided smart layer map lights used keys on layer 1 brighter than unused keys.
+        let mut counts = vec![vec![0u64; e.board.keys.len()]; 2];
+        counts[1][15] = 200;
+        e.set_layer_counts(counts);
+        let l1 = e.frame(t0 + Duration::from_millis(500), 12, 0, 1, false).unwrap();
+        assert!(l1[led(&e, 15) as usize].b > l1[led(&e, 16) as usize].b, "used layer key glows brighter than unused key");
     }
 }

@@ -875,9 +875,13 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
     let mut source_ok: std::collections::BTreeMap<String, bool> = Default::default();
     let mut last_open: Option<Instant> = None;
     let mut last_open_error = String::new();
-    // Optional live microphone presence polling for `[status_leds] mic` or `[[rule]] while_mic = true`.
+    // Optional live microphone presence polling for `[status_leds] mic`, `[[rule]] while_mic`, or `[lighting.effects] mic_rim`.
     let mic_live = Arc::new(AtomicBool::new(false));
-    if (cfg.status_leds.mic.is_some() || cfg.rule.iter().any(|r| r.while_mic)) && backend != Backend::Dry {
+    if (cfg.status_leds.mic.is_some()
+        || cfg.rule.iter().any(|r| r.while_mic)
+        || cfg.lighting.effects.mic_rim.is_some())
+        && backend != Backend::Dry
+    {
         let mic_live = mic_live.clone();
         let stop = stop.clone();
         std::thread::spawn(move || {
@@ -920,6 +924,14 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                             &today(),
                         )?);
                     }
+                    if cfg.lighting.effects.layer_heatmap {
+                        let counts = telemetry::layer_counts(
+                            &config::state_dir().join("telemetry"),
+                            &board,
+                            (!layout.is_empty()).then_some(layout.as_str()),
+                        );
+                        engine.set_layer_counts(counts);
+                    }
                     dev = Some(d);
                     firmware = Some(layout);
                     sent = None;
@@ -955,6 +967,10 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                             DeviceEvent::KeyUp { .. } => {}
                             DeviceEvent::KeyDown { row, col } => {
                                 presses += 1;
+                                engine.note_key_down(row, col, layer, now);
+                                if cfg.lighting.effects.key_trail {
+                                    dirty = true;
+                                }
                                 if let (Some(t), Some(key)) = (telemetry.as_mut(), board.by_matrix(row, col)) {
                                     t.record(layer, key.index, &today())?;
                                 }
@@ -1041,7 +1057,8 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
             }
         }
 
-        let frame_step = if engine.is_animating(now) || gate.waiting(now).is_some() {
+        let mic_now = mic_live.load(Ordering::Relaxed);
+        let frame_step = if engine.is_animating(now, mic_now) || gate.waiting(now).is_some() {
             Duration::from_millis(33)
         } else {
             Duration::from_millis(100)
@@ -1127,7 +1144,7 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                 }
             }
             let (h, m) = local_hm();
-            let frame = compose(engine.frame(now, h, m, layer), &lights, &board, &slot_leds, &answers);
+            let frame = compose(engine.frame(now, h, m, layer, mic_on), &lights, &board, &slot_leds, &answers);
             let desired_status = desired_status_leds(&cfg.status_leds, &engine, waiting.is_some(), mic_on, &lights.status);
             if let Some(d) = dev.as_mut() {
                 if let Err(e) = render(d.as_mut(), &frame, &mut sent) {

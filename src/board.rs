@@ -29,6 +29,22 @@ pub struct Board {
 }
 
 impl Board {
+    /// A zero-key surface used when no programmable keyboard is attached, so
+    /// displays, mice, laptops, storage, watches, rules, and MCP work headlessly.
+    pub fn headless() -> Board {
+        Board {
+            card: String::new(),
+            name: "headless (no addressable keyboard surface)".to_string(),
+            vendor_id: 0,
+            product_ids: Vec::new(),
+            keys: Vec::new(),
+        }
+    }
+
+    pub fn is_headless(&self) -> bool {
+        self.keys.is_empty()
+    }
+
     pub fn from_card(card: &Card) -> Result<Board> {
         let layout = card.keys.as_ref().ok_or_else(|| anyhow!("{} has no key layout", card.device.id))?;
         let ids: Vec<(u16, u16)> =

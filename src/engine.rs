@@ -103,6 +103,33 @@ impl Engine {
         self.layer_counts = counts;
     }
 
+    /// Replace configuration atomically (for live `hardpoint reload`) while
+    /// keeping all active sessions and telemetry layer counts intact.
+    pub fn reconfigure(&mut self, cfg: Config) {
+        let mut preserved: Vec<Option<(String, String)>> = vec![None; cfg.slots.len()];
+        for (new_i, new_slot) in cfg.slots.iter().enumerate() {
+            if let Some(old_i) = self.cfg.slots.iter().position(|s| s.key == new_slot.key && s.kind == new_slot.kind) {
+                preserved[new_i] = self.assigned.get(old_i).cloned().flatten();
+            }
+        }
+        self.cfg = cfg;
+        self.assigned = preserved;
+        self.reassign();
+    }
+
+    /// Hot-attach an addressable keyboard surface to a previously headless engine.
+    pub fn attach_board(&mut self, board: Board) {
+        let led_count = board.led_count();
+        let min_x = board.keys.iter().map(|k| k.x).min().unwrap_or(0);
+        let max_x = board.keys.iter().map(|k| k.x).max().unwrap_or(1);
+        let min_y = board.keys.iter().map(|k| k.y).min().unwrap_or(0);
+        let max_y = board.keys.iter().map(|k| k.y).max().unwrap_or(1);
+        self.board = board;
+        self.key_trails = vec![None; led_count];
+        self.bounds = (min_x, max_x, min_y, max_y);
+        self.reassign();
+    }
+
     /// Record a physical key press for reactive effects (`quiet_while_typing`,
     /// `key_trail`, and live `layer_heatmap` updates). Keeps only the latest
     /// timestamp per LED and aggregate counts — never text or sequence order.
@@ -348,6 +375,9 @@ impl Engine {
     ///   4. Subtle reactive key-trail on recently pressed keys
     ///   5. Agent / Alert / Fixed slots + press flash (always on top)
     pub fn frame(&self, now: Instant, hour: u32, minute: u32, layer: u8, mic_active: bool) -> Option<Vec<Rgb>> {
+        if self.board.is_headless() {
+            return None;
+        }
         let fx = &self.cfg.lighting.effects;
         let any_session = self.assigned.iter().any(Option::is_some);
         let hold_for_fixed = self.cfg.lighting.fixed_holds_idle && self.cfg.slots.iter().any(|s| s.kind == SlotKind::Fixed);
@@ -866,5 +896,26 @@ mod tests {
         e.set_layer_counts(counts);
         let l1 = e.frame(t0 + Duration::from_millis(500), 12, 0, 1, false).unwrap();
         assert!(l1[led(&e, 15) as usize].b > l1[led(&e, 16) as usize].b, "used layer key glows brighter than unused key");
+    }
+
+    #[test]
+    fn headless_engine_tracks_sessions_and_hot_attaches_and_reconfigures_cleanly() {
+        let cfg = Config::parse(EXAMPLE).unwrap();
+        let mut e = Engine::new(cfg, Board::headless());
+        let now = Instant::now();
+        e.apply(update("a", AgentState::Running), now);
+        e.apply(update("b", AgentState::Done), now);
+        assert!(e.frame(now, 12, 0, 0, false).is_none(), "headless surface produces no LED frame");
+        assert_eq!(e.snapshot()["active"], 2, "headless surface still tracks active sessions");
+
+        // Hot-attaching a keyboard brings the tracked sessions right onto its slots.
+        e.attach_board(test_board());
+        assert!(e.frame(now, 12, 0, 0, false).is_some());
+
+        // Atomic reconfigure preserves existing sessions while applying new lighting/priority config.
+        let promoted = Config::parse(&EXAMPLE.replace("[lighting]", "[lighting]\npromote_done = true")).unwrap();
+        e.reconfigure(promoted);
+        assert_eq!(e.snapshot()["active"], 2, "reconfigure preserves all live sessions");
+        assert!(e.cfg.lighting.promote_done);
     }
 }

@@ -140,7 +140,7 @@ enum Command {
     Service { action: String },
     /// Read one ability of one device, through the running daemon.
     Read { device: String, capability: String },
-    /// Have the running daemon read the cards again, after adding or changing one.
+    /// Reload device cards and configuration atomically without restarting the daemon.
     Reload,
     /// Report helper tools and permission requirements without installing anything.
     Doctor,
@@ -503,15 +503,39 @@ fn devices(catalog: &Catalog, cfg: &Config, driven: &str, seen: &[catalog::Obser
                 .iter()
                 .map(|cap| {
                     let word = catalog.vocabulary.get(&cap.id);
+                    let risk = catalog.effective_risk(cap, stricter(cfg, &card.device.id, &cap.id));
+                    let can_read = reachable(card, cap, driven);
+                    let can_write = changeable(card, cap, driven) && risk != catalog::Risk::Read;
+                    let status = if !can_read && !can_write {
+                        "unsupported"
+                    } else if can_read && !can_write {
+                        "read_only"
+                    } else if cap.checked() == "unverified" {
+                        "unverified"
+                    } else {
+                        "ready"
+                    };
+                    let caveats: Vec<&str> = card
+                        .requires
+                        .iter()
+                        .filter(|r| r.platform == "any" || r.platform == std::env::consts::OS)
+                        .map(|r| r.what.as_str())
+                        .collect();
                     json!({
                         "id": cap.id,
                         "what": word.map(|w| w.summary.as_str()),
                         "kind": word.map(|w| w.kind.as_str()),
-                        "label": catalog.effective_risk(cap, stricter(cfg, &card.device.id, &cap.id)),
+                        "label": risk,
                         "if_done_carelessly": word.and_then(|w| w.harm.as_deref()),
                         "checked": cap.checked(),
                         "note": cap.note,
-                        "reachable": reachable(card, cap, driven),
+                        "reachable": can_read,
+                        "readiness": {
+                            "readable": can_read,
+                            "writable": can_write,
+                            "status": status,
+                            "caveats": caveats,
+                        },
                     })
                 })
                 .collect();
@@ -529,7 +553,7 @@ fn devices(catalog: &Catalog, cfg: &Config, driven: &str, seen: &[catalog::Obser
             "pointer.dpi": "dots per inch, for example 1000",
             "scroll.mode": "\"ratchet\" or \"free-spin\"",
         },
-        "note": "Only abilities marked reachable can be read or changed by this build. The rest are described so you know what they are and how risky they would be.",
+        "note": "Check each ability's `readiness` (`readable`, `writable`, `status`, `caveats`) before reading or proposing. `reachable` means a code path exists, not guaranteed live connection or OS permissions.",
     }))
 }
 
@@ -595,9 +619,10 @@ fn inventory(catalog: &Catalog, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// The keyboard to drive: the pinned card, or the first attached device whose
-/// card has a key layout and uses the keyboard adapter.
-fn pick_board(catalog: &Catalog, pinned: &str, attached_only: bool) -> Result<Board> {
+/// Pick a keyboard surface when one is attached (or pinned), or return a
+/// headless zero-key board so Hardpoint runs for displays, mice, laptops,
+/// storage, watches, rules, and MCP even without a programmable keyboard.
+fn pick_board_optional(catalog: &Catalog, pinned: &str, attached_only: bool) -> Result<Board> {
     let usable = |card: &catalog::Card| card.keys.is_some() && card.has_adapter(KEYBOARD_ADAPTER);
     if !pinned.is_empty() {
         let card = catalog.card(pinned).ok_or_else(|| anyhow!("no card {pinned:?} in the catalog"))?;
@@ -611,10 +636,40 @@ fn pick_board(catalog: &Catalog, pinned: &str, attached_only: bool) -> Result<Bo
         return Board::from_card(card);
     }
     if attached_only {
-        bail!("no attached keyboard is described by the catalog (try `hardpoint inventory`)");
+        return Ok(Board::headless());
     }
     let card = catalog.cards.iter().find(|c| usable(c)).ok_or_else(|| anyhow!("the catalog describes no keyboard"))?;
     Board::from_card(card)
+}
+
+fn validate_board_keys(cfg: &Config, board: &Board) -> Result<()> {
+    if board.is_headless() {
+        return Ok(());
+    }
+    for slot in &cfg.slots {
+        if board.by_index(slot.key).is_none() {
+            bail!("slot key {} does not exist on {}", slot.key, board.card);
+        }
+    }
+    if let Some(k) = cfg.gate.key {
+        if board.by_index(k).is_none() {
+            bail!("the gate's answer key {k} does not exist on {}", board.card);
+        }
+    }
+    if let Some(k) = cfg.gate.decline_key {
+        if board.by_index(k).is_none() {
+            bail!("the gate's decline key {k} does not exist on {}", board.card);
+        }
+    }
+    Ok(())
+}
+
+fn pick_board(catalog: &Catalog, pinned: &str, attached_only: bool) -> Result<Board> {
+    let board = pick_board_optional(catalog, pinned, attached_only)?;
+    if board.is_headless() {
+        bail!("no attached keyboard is described by the catalog (try `hardpoint inventory`)");
+    }
+    Ok(board)
 }
 
 fn probe(catalog: &Catalog, secs: u64, show_keys: bool) -> Result<()> {
@@ -721,17 +776,20 @@ fn local_hm() -> (u32, u32) {
 }
 
 fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>) -> Result<()> {
-    let (cfg, origin) = Config::load(config_path.as_deref())?;
+    let (mut cfg, origin) = Config::load(config_path.as_deref())?;
     let backend = backend.unwrap_or(cfg.device.backend);
-    let board = pick_board(catalog, &cfg.device.card, backend == Backend::Auto)?;
-    for slot in &cfg.slots {
-        if board.by_index(slot.key).is_none() {
-            bail!("slot key {} does not exist on {}", slot.key, board.card);
+    let mut board = pick_board_optional(catalog, &cfg.device.card, backend == Backend::Auto)?;
+    validate_board_keys(&cfg, &board)?;
+    if board.is_headless() {
+        eprintln!(
+            "hardpoint {} | config: {origin} | surface: headless (no keyboard required; attaches automatically if one connects)",
+            env!("CARGO_PKG_VERSION")
+        );
+    } else {
+        eprintln!("hardpoint {} | config: {origin} | card: {}", env!("CARGO_PKG_VERSION"), board.card);
+        if cfg.slots.is_empty() {
+            eprintln!("no slots are configured, so no keys will be lit (see examples/)");
         }
-    }
-    eprintln!("hardpoint {} | config: {origin} | card: {}", env!("CARGO_PKG_VERSION"), board.card);
-    if cfg.slots.is_empty() {
-        eprintln!("no slots are configured, so no keys will be lit (see examples/)");
     }
 
     let (tx, rx) = mpsc::channel::<BusEvent>();
@@ -854,18 +912,28 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
     let mut installed = update::stamp();
 
     let mut engine = Engine::new(cfg.clone(), board.clone());
-    let mut gate = Gate::new(Duration::from_secs(cfg.gate.hold_secs), Duration::from_secs(cfg.gate.approve_secs));
+    let guarded_state_path = config::state_dir().join("guarded.json");
+    let mut gate = if backend == Backend::Dry {
+        Gate::new(Duration::from_secs(cfg.gate.hold_secs), Duration::from_secs(cfg.gate.approve_secs))
+    } else {
+        let g = Gate::with_state_file(
+            Duration::from_secs(cfg.gate.hold_secs),
+            Duration::from_secs(cfg.gate.approve_secs),
+            guarded_state_path,
+        );
+        for rec in g.interrupted() {
+            eprintln!(
+                "warning: interrupted guarded change {} ({} on {}, before={}, after={}) from a prior run was not settled before exit",
+                rec.id, rec.capability, rec.device, rec.before, rec.after
+            );
+        }
+        g
+    };
     let mut lights = Lights::default();
     let mut firmware: Option<String> = None;
-    let slot_leds: Vec<u8> = cfg.slots.iter().filter_map(|s| board.by_index(s.key)).map(|k| k.led).collect();
-    let answer_key = cfg.gate.key.and_then(|k| board.by_index(k)).copied();
-    if cfg.gate.key.is_some() && answer_key.is_none() {
-        bail!("the gate's answer key {} does not exist on {}", cfg.gate.key.unwrap_or(0), board.card);
-    }
-    let decline_key = cfg.gate.decline_key.and_then(|k| board.by_index(k)).copied();
-    if cfg.gate.decline_key.is_some() && decline_key.is_none() {
-        bail!("the gate's decline key {} does not exist on {}", cfg.gate.decline_key.unwrap_or(0), board.card);
-    }
+    let mut slot_leds: Vec<u8> = cfg.slots.iter().filter_map(|s| board.by_index(s.key)).map(|k| k.led).collect();
+    let mut answer_key = cfg.gate.key.and_then(|k| board.by_index(k)).copied();
+    let mut decline_key = cfg.gate.decline_key.and_then(|k| board.by_index(k)).copied();
     let mut dev: Option<Box<dyn Device>> = None;
     let mut telemetry: Option<Telemetry> = None;
     let mut sent: Option<Vec<Rgb>> = None;
@@ -910,7 +978,24 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
         }
         let catalog: &Catalog = reloaded.as_ref().unwrap_or(catalog);
         let seen_now: Vec<catalog::Observation> = attached.lock().map(|s| s.clone()).unwrap_or_default();
-        if dev.is_none() && last_open.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+        // Hot-attach an addressable keyboard surface if started headlessly and one connects later.
+        if board.is_headless() && backend == Backend::Auto && cfg.device.card.is_empty() {
+            let usable = |card: &catalog::Card| card.keys.is_some() && card.has_adapter(KEYBOARD_ADAPTER);
+            if let Some(card) = seen_now.iter().filter_map(|s| catalog.recognise(s)).find(|c| usable(c)) {
+                if let Ok(fresh_board) = Board::from_card(card) {
+                    if validate_board_keys(&cfg, &fresh_board).is_ok() {
+                        eprintln!("surface attached: {}", fresh_board.card);
+                        board = fresh_board;
+                        engine.attach_board(board.clone());
+                        slot_leds = cfg.slots.iter().filter_map(|s| board.by_index(s.key)).map(|k| k.led).collect();
+                        answer_key = cfg.gate.key.and_then(|k| board.by_index(k)).copied();
+                        decline_key = cfg.gate.decline_key.and_then(|k| board.by_index(k)).copied();
+                        dirty = true;
+                    }
+                }
+            }
+        }
+        if !board.is_headless() && dev.is_none() && last_open.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
             last_open = Some(Instant::now());
             match open_device(backend, &board) {
                 Ok((d, layout)) => {
@@ -1028,7 +1113,45 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                 BusEvent::CatalogChanged => reload = true,
                 BusEvent::Gate { request: Request::Reload, reply } => {
                     reload = true;
-                    let _ = reply.send(json!({ "ok": true }));
+                    let answer = match Config::load(config_path.as_deref()) {
+                        Ok((new_cfg, new_origin)) => match validate_board_keys(&new_cfg, &board) {
+                            Ok(()) => {
+                                cfg = new_cfg;
+                                engine.reconfigure(cfg.clone());
+                                gate.set_timeouts(
+                                    Duration::from_secs(cfg.gate.hold_secs),
+                                    Duration::from_secs(cfg.gate.approve_secs),
+                                );
+                                slot_leds = cfg.slots.iter().filter_map(|s| board.by_index(s.key)).map(|k| k.led).collect();
+                                answer_key = cfg.gate.key.and_then(|k| board.by_index(k)).copied();
+                                decline_key = cfg.gate.decline_key.and_then(|k| board.by_index(k)).copied();
+                                rule_change.resize(cfg.rule.len(), None);
+                                rule_ran.resize(cfg.rule.len(), String::new());
+                                if cfg.lighting.effects.layer_heatmap && !board.is_headless() {
+                                    let counts = telemetry::layer_counts(
+                                        &config::state_dir().join("telemetry"),
+                                        &board,
+                                        firmware.as_deref().filter(|s| !s.is_empty()),
+                                    );
+                                    engine.set_layer_counts(counts);
+                                }
+                                sent = None;
+                                sent_status = None;
+                                dirty = true;
+                                eprintln!("config reloaded atomically from {new_origin}");
+                                json!({ "ok": true, "result": { "reloaded": ["catalog", "config"], "config": new_origin } })
+                            }
+                            Err(e) => {
+                                eprintln!("config reload rejected (keeping active config): {e:#}");
+                                json!({ "ok": false, "error": format!("{e:#}") })
+                            }
+                        },
+                        Err(e) => {
+                            eprintln!("config reload failed (keeping active config): {e:#}");
+                            json!({ "ok": false, "error": format!("{e:#}") })
+                        }
+                    };
+                    let _ = reply.send(answer);
                 }
                 BusEvent::Gate { request: Request::Read { device, capability }, reply } if device != board.card => {
                     let (catalog, seen) = (catalog.clone(), seen_now.clone());
@@ -1154,9 +1277,10 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                 }
             }
             let mut status = engine.snapshot();
-            status["card"] = serde_json::json!(board.card);
+            status["card"] = serde_json::json!(if board.is_headless() { None } else { Some(&board.card) });
+            status["surface"] = serde_json::json!(if board.is_headless() { "headless" } else { &board.card });
             status["device"] = serde_json::json!(dev.as_ref().map(|d| d.describe()));
-            status["lighting"] = serde_json::json!(if frame.is_some() { "hardpoint" } else { "firmware" });
+            status["lighting"] = serde_json::json!(if board.is_headless() { "headless" } else if frame.is_some() { "hardpoint" } else { "firmware" });
             status["layer"] = serde_json::json!(layer);
             status["presses_seen"] = serde_json::json!(presses);
             status["mic_active"] = serde_json::json!(mic_on);
@@ -1164,6 +1288,7 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
             status["sources"] = serde_json::json!(source_ok);
             status["telemetry_today"] = serde_json::json!(telemetry.as_ref().map(|t| t.total()));
             status["waiting_for_an_answer"] = json!(waiting.map(explain));
+            status["interrupted_guarded"] = json!(gate.interrupted());
             status["catalog"] = json!({ "cards": catalog.cards.len(), "from": catalog.root });
             status["installed"] = json!(installed);
             status["update"] = json!(update_note.lock().map(|note| note.clone()).unwrap_or_default());

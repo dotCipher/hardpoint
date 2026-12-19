@@ -12,9 +12,21 @@
 //! so the rules are tested without any.
 
 use crate::catalog::Risk;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+/// Durable record written *before* a guarded write so an interrupted daemon
+/// restart can report any un-reverted change honestly instead of forgetting it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct HeldRecord {
+    pub id: u64,
+    pub device: String,
+    pub capability: String,
+    pub before: Value,
+    pub after: Value,
+}
 
 /// Whatever can read and change a device. `read` returns the value in a form
 /// `write` accepts back, which is what makes undo possible.
@@ -62,11 +74,70 @@ pub struct Gate {
     next: u64,
     hold: Duration,
     approval: Duration,
+    state_file: Option<PathBuf>,
+    interrupted: Vec<HeldRecord>,
 }
 
 impl Gate {
     pub fn new(hold: Duration, approval: Duration) -> Gate {
-        Gate { journal: Vec::new(), next: 1, hold, approval }
+        Gate { journal: Vec::new(), next: 1, hold, approval, state_file: None, interrupted: Vec::new() }
+    }
+
+    /// Create a gatekeeper backed by a durable guarded-change journal on disk.
+    /// Any records left over from a prior unclean shutdown are surfaced via
+    /// `interrupted()` so they are never silently forgotten.
+    pub fn with_state_file(hold: Duration, approval: Duration, path: PathBuf) -> Gate {
+        let interrupted: Vec<HeldRecord> = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        let next = interrupted.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+        Gate { journal: Vec::new(), next, hold, approval, state_file: Some(path), interrupted }
+    }
+
+    pub fn interrupted(&self) -> &[HeldRecord] {
+        &self.interrupted
+    }
+
+    pub fn set_timeouts(&mut self, hold: Duration, approval: Duration) {
+        self.hold = hold;
+        self.approval = approval;
+    }
+
+    fn persist_held(&self, extra: Option<&HeldRecord>) {
+        let Some(path) = self.state_file.as_ref() else { return };
+        let mut records: Vec<HeldRecord> = self
+            .journal
+            .iter()
+            .filter(|c| c.state == State::Holding)
+            .filter_map(|c| {
+                Some(HeldRecord {
+                    id: c.id,
+                    device: c.device.clone(),
+                    capability: c.capability.clone(),
+                    before: c.before.clone()?,
+                    after: c.after.clone(),
+                })
+            })
+            .collect();
+        if let Some(rec) = extra {
+            if !records.iter().any(|r| r.id == rec.id) {
+                records.push(rec.clone());
+            }
+        }
+        if records.is_empty() {
+            let _ = std::fs::remove_file(path);
+            return;
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let tmp = path.with_extension("json.tmp");
+        if let Ok(bytes) = serde_json::to_vec_pretty(&records) {
+            if std::fs::write(&tmp, bytes).is_ok() {
+                let _ = std::fs::rename(&tmp, path);
+            }
+        }
     }
 
     /// `risk` must already be the strictest of the card's label, the
@@ -97,9 +168,23 @@ impl Gate {
             Risk::Reversible | Risk::Guarded => {
                 // Record the old value first: a change that cannot be read back cannot be undone.
                 let before = target.read(device, capability)?;
+                // Persist guarded intent *before* sending the write to hardware.
+                if risk == Risk::Guarded {
+                    let pending = HeldRecord {
+                        id: change.id,
+                        device: change.device.clone(),
+                        capability: change.capability.clone(),
+                        before: before.clone(),
+                        after: change.after.clone(),
+                    };
+                    self.persist_held(Some(&pending));
+                }
                 if let Err(error) = target.write(device, capability, &change.after) {
                     // A change that could not be confirmed may still have landed. Put the old value back before giving up.
                     let _ = target.write(device, capability, &before);
+                    if risk == Risk::Guarded {
+                        self.persist_held(None);
+                    }
                     return Err(error);
                 }
                 change.before = Some(before);
@@ -109,6 +194,9 @@ impl Gate {
         }
         self.next += 1;
         self.journal.push(change);
+        if risk == Risk::Guarded {
+            self.persist_held(None);
+        }
         Ok(self.view(self.journal.len() - 1, now))
     }
 
@@ -120,6 +208,7 @@ impl Gate {
         }
         self.journal[i].state = State::Kept;
         self.journal[i].deadline = None;
+        self.persist_held(None);
         Ok(self.view(i, now))
     }
 
@@ -178,6 +267,7 @@ impl Gate {
         target.write(&change.device.clone(), &change.capability.clone(), &before)?;
         self.journal[i].state = State::Undone;
         self.journal[i].deadline = None;
+        self.persist_held(None);
         Ok(self.view(i, now))
     }
 
@@ -206,6 +296,9 @@ impl Gate {
             }
             self.journal[i].deadline = None;
             settled.push(self.view(i, now));
+        }
+        if !settled.is_empty() {
+            self.persist_held(None);
         }
         settled
     }
@@ -358,5 +451,26 @@ mod tests {
         dev.down = false;
         assert_eq!(g.tick(&mut dev, now + Duration::from_secs(12))[0].state, State::Reverted);
         assert_eq!(dev.values["input"], json!("here"));
+    }
+
+    #[test]
+    fn guarded_changes_persist_durably_until_kept_or_reverted() {
+        let path = std::env::temp_dir().join(format!("hardpoint-guarded-test-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let (mut dev, now) = (Fake::default(), Instant::now());
+        dev.values.insert("pointer.dpi".into(), json!(1000));
+        let mut g = Gate::with_state_file(Duration::from_secs(10), Duration::from_secs(60), path.clone());
+        let change = g.propose("mouse", "pointer.dpi", Risk::Guarded, json!(1600), &mut dev, now).unwrap();
+        assert!(path.exists(), "guarded record is written on disk while held");
+
+        // Simulate crash + restart: a fresh Gate sees the interrupted guarded change cleanly.
+        let recovered = Gate::with_state_file(Duration::from_secs(10), Duration::from_secs(60), path.clone());
+        assert_eq!(recovered.interrupted().len(), 1);
+        assert_eq!(recovered.interrupted()[0].before, json!(1000));
+        assert_eq!(recovered.interrupted()[0].after, json!(1600));
+
+        // Keeping removes the durable record cleanly.
+        g.keep(change.id, now).unwrap();
+        assert!(!path.exists(), "settled guarded change removes state file");
     }
 }

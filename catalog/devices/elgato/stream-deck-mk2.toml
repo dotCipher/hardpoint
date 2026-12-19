@@ -1,0 +1,66 @@
+card = 1
+
+[device]
+id = "elgato/stream-deck-mk2"
+vendor = "Elgato"
+name = "Stream Deck MK.2"
+identity = "model"
+aliases = ["Elgato Stream Deck MK.2", "Stream Deck 15-key"]
+kind = "control-surface"
+summary = "15-key (5x3) USB LCD control surface for agent status tiles, actions, and physical approvals without needing a programmable keyboard."
+links = ["https://www.elgato.com/us/en/p/stream-deck-mk2-black"]
+
+[[match]]
+bus = "usb"
+vendor_id = 0x0fd9
+product_id = 0x0080
+
+[keys]
+numbering = "Top-left to bottom-right across the 5x3 grid, 0 to 14"
+matrix = [
+  [0, 0], [0, 1], [0, 2], [0, 3], [0, 4],
+  [1, 0], [1, 1], [1, 2], [1, 3], [1, 4],
+  [2, 0], [2, 1], [2, 2], [2, 3], [2, 4],
+]
+leds = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+grid = [
+  [0, 0], [1, 0], [2, 0], [3, 0], [4, 0],
+  [0, 1], [1, 1], [2, 1], [3, 1], [4, 1],
+  [0, 2], [1, 2], [2, 2], [3, 2], [4, 2],
+]
+
+[[requires]]
+platform = "any"
+what = "Sole use of the Stream Deck USB HID interface"
+note = "Elgato's Stream Deck desktop app claims the HID interface while running; close it if Hardpoint owns the surface."
+
+[[capability]]
+id = "keys.position_events"
+adapter = "streamdeck-hid"
+risk = "read"
+privacy = "aggregate"
+note = "Reports press and release states for all 15 physical LCD buttons."
+verification = [{ status = "unverified", platform = "macos", note = "Documented by open Stream Deck HID libraries; streamdeck-hid adapter is planned and has not been run on hardware through Hardpoint yet." }]
+
+[[capability]]
+id = "light.per_key"
+adapter = "streamdeck-hid"
+risk = "reversible"
+note = "Sets a per-key colour or status tile on each of the 15 LCD buttons (72x72 JPEG payloads on MK.2)."
+verification = [{ status = "unverified", platform = "macos", note = "Documented by open Stream Deck HID libraries; streamdeck-hid adapter is planned and has not been run on hardware through Hardpoint yet." }]
+
+[[capability]]
+id = "display.brightness"
+adapter = "streamdeck-hid"
+risk = "reversible"
+range = [0, 100]
+note = "Adjusts overall LCD backlight brightness across the 15-key panel."
+verification = [{ status = "unverified", platform = "macos", note = "Documented by open Stream Deck HID libraries; streamdeck-hid adapter is planned and has not been run on hardware through Hardpoint yet." }]
+
+[[sources]]
+title = "Elgato: Stream Deck MK.2 product page"
+url = "https://www.elgato.com/us/en/p/stream-deck-mk2-black"
+
+[[sources]]
+title = "python-elgato-streamdeck: Stream Deck MK.2 USB HID specification"
+url = "https://python-elgato-streamdeck.readthedocs.io/en/stable/"

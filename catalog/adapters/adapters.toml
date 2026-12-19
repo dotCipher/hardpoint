@@ -13,6 +13,13 @@ implementation = "src/device/oryx.rs"
 params = []
 notes = "Only one program can hold the channel, so the vendor's own app must be closed. Run on macOS only so far."
 
+[adapter.streamdeck-hid]
+summary = "Elgato Stream Deck LCD control surfaces over USB HID."
+platforms = ["macos", "linux", "windows"]
+status = "planned"
+params = []
+notes = "Reads button presses and writes per-key images/colours and panel brightness over USB HID. Requires closing Elgato's own app so one program owns the HID interface. Not implemented in the daemon yet."
+
 [adapter.hidpp]
 summary = "Logitech devices over HID++ 2.0."
 platforms = ["macos", "linux", "windows"]

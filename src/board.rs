@@ -103,11 +103,16 @@ impl Board {
     }
 }
 
-/// The first keyboard in the repository's catalog, for tests.
+/// The first keyboard in the repository's catalog that matches the Moonlander
+/// example config, for tests.
 #[cfg(test)]
 pub fn test_board() -> Board {
     let catalog = crate::catalog::repo_catalog();
-    let card = catalog.cards.iter().find(|c| c.keys.is_some()).expect("a keyboard card");
+    let card = catalog
+        .cards
+        .iter()
+        .find(|c| c.keys.is_some() && c.has_adapter("oryx-hid"))
+        .expect("an oryx-hid keyboard card");
     Board::from_card(card).expect("the keyboard card describes a valid board")
 }
 

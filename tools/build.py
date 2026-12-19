@@ -805,6 +805,7 @@ def inline_code(text):
 G, T, L = 'class="glow"', 'class="glow thin"', 'class="lamp"'
 ART = {
     "card-reader": f'<rect {G} x="3" y="12" width="18" height="8" rx="2"/><path {G} d="M8 12V3h6l3 3v6M14 3v4h3"/><path {T} d="M7 15h10"/><circle {L} cx="18" cy="17.5" r=".8"/>',
+    "control-surface": f'<rect {G} x="3" y="4" width="18" height="16" rx="2.5"/><rect {T} x="6" y="7" width="3" height="3" rx=".7"/><rect {T} x="10.5" y="7" width="3" height="3" rx=".7"/><rect {T} x="15" y="7" width="3" height="3" rx=".7"/><rect {T} x="6" y="12" width="3" height="3" rx=".7"/><rect {T} x="10.5" y="12" width="3" height="3" rx=".7"/><circle {L} cx="16.5" cy="13.5" r="1.4"/>',
     "earbuds": f'<path {G} d="M6 3a3 3 0 0 1 3 3v5H6a3 3 0 0 1 0-6M18 3a3 3 0 0 0-3 3v5h3a3 3 0 0 0 0-6"/><path {G} d="M7 11v8a1.5 1.5 0 0 1-3 0v-5M17 11v8a1.5 1.5 0 0 0 3 0v-5"/><circle {L} cx="12" cy="20" r="1"/>',
     "keyboard": f'<rect {G} x="2" y="6" width="20" height="12" rx="2.5"/><path {T} d="M6 10h.01M10 10h.01M14 10h.01M6 14h.01M9.5 14h5"/><circle {L} cx="18" cy="10" r="1.1"/>',
     "mouse": f'<rect {G} x="7" y="2" width="10" height="20" rx="5"/><path {T} d="M7 10.5h10"/><rect {L} x="11" y="4.8" width="2" height="3.8" rx="1"/>',

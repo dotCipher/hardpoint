@@ -4,6 +4,7 @@
     "apple": {"name": "Apple", "aliases": ["Apple Inc.", "Apple Computer, Inc."]},
     "bose": {"name": "Bose", "aliases": ["Bose Corporation"]},
     "caldigit": {"name": "CalDigit", "aliases": ["CalDigit, Inc.", "CalDigit Inc."]},
+    "elgato": {"name": "Elgato", "aliases": ["Elgato Systems", "Elgato Systems GmbH", "Corsair Memory, Inc."]},
     "ge": {"name": "GE Appliances", "aliases": ["GE", "GE Appliances, a Haier company"]},
     "google": {"name": "Google", "aliases": ["Google Inc.", "Google LLC"]},
     "home-assistant": {"name": "Home Assistant", "aliases": ["HomeAssistant"]},
@@ -16,6 +17,7 @@
   },
   "categories": {
     "keyboard": {"label": "Keyboard", "scene": "keyboard", "icon": "keyboard", "aliases": []},
+    "control-surface": {"label": "Control surface", "scene": "control pad", "icon": "control-surface", "aliases": ["macro pad", "stream deck", "deck", "keypad"]},
     "mouse": {"label": "Mouse", "scene": "mouse", "icon": "mouse", "aliases": ["pointing device"]},
     "laptop": {"label": "Laptop", "scene": "laptop", "icon": "laptop", "aliases": ["notebook"]},
     "desktop": {"label": "Desktop computer", "scene": "computer", "icon": "desktop", "aliases": ["desktop computer"]},

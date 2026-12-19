@@ -1,0 +1,35 @@
+{
+  "_comment": "Merge these entries into ~/.claude/settings.json under \"hooks\" to emit Claude Code session state into Hardpoint (works with any addressable surface or headless daemon).",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/bin/hardpoint\" emit --source claude-code --session \"${CLAUDE_SESSION_ID:-default}\" --state running --directory \"$PWD\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/bin/hardpoint\" emit --source claude-code --session \"${CLAUDE_SESSION_ID:-default}\" --state needs-you --directory \"$PWD\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/bin/hardpoint\" emit --source claude-code --session \"${CLAUDE_SESSION_ID:-default}\" --state done --directory \"$PWD\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ]
+  }
+}

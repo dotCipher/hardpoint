@@ -9,7 +9,7 @@
 name = "Hardpoint"
 tagline = "Let your agent manage your devices. You stay in charge."
 eyebrow = "Open source · runs on your own computer"
-lede = "Your agent already works in your files and your terminal. Hardpoint adds your devices: a checked card for each one says what it can read, what it may change, and what needs your yes first."
+lede = "Your agent already works in your files and your terminal. Hardpoint adds your devices—displays, mice, laptops, storage, audio, keyboards, and smart-home bridges—with a checked card saying what it can read, what it may change, and what needs your yes first. No special keyboard required."
 cta = "Install with your agent"
 cta_second = "See the difference"
 
@@ -402,7 +402,7 @@ title = "Checked on"
 # The page with the prompt that has an agent install Hardpoint.
 [install]
 title = "Install Hardpoint"
-lede = "Paste one prompt into your agent. It checks what is needed, builds Hardpoint from source, connects itself to it, and asks you before each choice that is yours."
+lede = "Paste one prompt into your agent. It checks what is needed, builds Hardpoint from source, connects itself to it, and asks you before each choice that is yours. Works headlessly or with any supported addressable surface—no special keyboard required."
 ai_title = "Paste this into your coding agent"
 ai_lede = "Any agent that can run commands will do. Nothing here needs sudo, and nothing is changed on your devices."
 copy = "Copy"

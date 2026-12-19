@@ -14,6 +14,7 @@
   <a href="#why-not-let-the-agent-work-it-out">Why not let the agent work it out?</a> ·
   <a href="#the-labels">The labels</a> ·
   <a href="#install">Install</a> ·
+  <a href="https://dotcipher.github.io/hardpoint/personalize.html">Personalize</a> ·
   <a href="#add-a-device">Add a device</a> ·
   <a href="docs/DESIGN.md">Design</a> ·
   <a href="docs/SPEC.md">Card format</a> ·
@@ -141,7 +142,14 @@ How it stays current:
   rebuilds it from source when you ask.
 
 A config file only has to say what differs from the
-[built-in settings](config/default.toml).
+[built-in settings](config/default.toml), and can compose modular fragments via
+`include = ["conf.d"]`. Once installed, paste the
+[Personalize my setup](https://dotcipher.github.io/hardpoint/personalize.html)
+prompt into your agent to tailor local slots, composable `[lighting.effects]`,
+watches, rules, and hooks (`examples/hooks/`) for Claude Code, Codex, or
+OpenCode—without modifying Hardpoint itself. On macOS, run
+`sh tools/macos-sign-setup.sh` once if you want local code signing so macOS
+permissions persist across `hardpoint update --program` rebuilds.
 
 ### Helper tools, not device firmware
 

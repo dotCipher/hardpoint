@@ -261,6 +261,8 @@ pub struct EffectsCfg {
     pub horizon_day: Option<Rgb>,
     /// Optional top-edge horizon tint at night (defaults to a subtle warm ember lift).
     pub horizon_night: Option<Rgb>,
+    /// Optional horizontal fleet-tide highlight colour when agents are running.
+    pub tide_color: Option<Rgb>,
     /// Soften ambient wave motion while actively typing, easing back in when hands pause.
     pub quiet_while_typing: bool,
     /// Optional subtle top-row "on-air" glow while any microphone is live.
@@ -281,6 +283,7 @@ impl Default for EffectsCfg {
             ambient: AmbientMode::Static,
             horizon_day: None,
             horizon_night: None,
+            tide_color: None,
             quiet_while_typing: true,
             mic_rim: None,
             layer_heatmap: false,

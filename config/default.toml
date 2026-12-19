@@ -53,10 +53,14 @@ flash = "#b8eeff"       # press confirmation flash (cool white avoids pink tint 
 # (agent states, alerts, and gate approvals always paint on top).
 # [lighting.effects]
 # ambient = "horizon"       # "static" | "horizon" (circadian gradient + subtle agent fleet tide)
+# horizon_day = "#243c5e"   # optional upper-row horizon tint by day
+# horizon_night = "#5c2b0e" # optional upper-row horizon tint at night
+# tide_color = "#246a9c"    # optional horizontal agent-fleet tide highlight
 # quiet_while_typing = true # soften ambient wave motion while actively typing
-# mic_rim = "#5a1028"       # subtle top-row "on-air" glow while any microphone is live
+# mic_rim = "#c82050"       # subtle top-row "on-air" glow while any microphone is live
 # layer_heatmap = true      # on layers > 0, weight key brightness by your own per-layer telemetry
 # key_trail = false         # subtle reactive afterglow on recently pressed physical keys
+# trail_color = "#68b4e8"   # optional key-trail accent colour
 # trail_ms = 420            # how long each key trail fades out (milliseconds, max 5000)
 
 # Optional mapping of separate hardware status indicators (0-5) to live states.

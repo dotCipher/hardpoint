@@ -378,22 +378,24 @@ impl Engine {
         // 1. Base / Living Horizon ambient (before final brightness scale).
         let mut raw = vec![default_base; self.board.led_count()];
         if fx.ambient == AmbientMode::Horizon && layer == 0 {
-            let h_day = fx.horizon_day.unwrap_or_else(|| Rgb::new(0x10, 0x1c, 0x2e));
-            let h_night = fx.horizon_night.unwrap_or_else(|| Rgb::new(0x28, 0x12, 0x06));
+            let h_day = fx.horizon_day.unwrap_or_else(|| Rgb::new(0x24, 0x3c, 0x5e));
+            let h_night = fx.horizon_night.unwrap_or_else(|| Rgb::new(0x5c, 0x2b, 0x0e));
             let top_tint = h_day.lerp(h_night, night_w);
             let running = self.running_count();
             let calm = self.typing_calm(now);
             let fleet = (running.min(6) as f32) / 6.0;
-            let speed = 0.6 + 0.5 * fleet;
-            let tide_color = Rgb::new(0x0c, 0x30, 0x4a).lerp(Rgb::new(0x2a, 0x1c, 0x10), night_w * 0.55);
+            let speed = 0.65 + 0.55 * fleet;
+            let tide_color = fx
+                .tide_color
+                .unwrap_or_else(|| Rgb::new(0x24, 0x6a, 0x9c).lerp(Rgb::new(0x94, 0x4c, 0x1c), night_w));
             for key in &self.board.keys {
                 let nx = (key.x.saturating_sub(min_x) as f32) / span_x;
                 let ny = (key.y.saturating_sub(min_y) as f32) / span_y;
-                let vert = (1.0 - ny).powf(1.4);
-                let mut col = default_base.lerp(top_tint, 0.65 * vert);
+                let vert = (1.0 - ny).powf(1.25);
+                let mut col = default_base.lerp(top_tint, 0.72 * vert);
                 if running > 0 {
                     let wave = 0.5 + 0.5 * (nx * std::f32::consts::PI * 1.6 - t * speed).sin();
-                    let tide = (0.14 + 0.24 * fleet) * wave * calm;
+                    let tide = (0.18 + 0.28 * fleet) * wave * calm;
                     col = col.lerp(tide_color, tide);
                 }
                 raw[key.led as usize] = col;
@@ -439,7 +441,7 @@ impl Engine {
             let trail_secs = (fx.trail_ms as f32) / 1000.0;
             let trail_col = fx
                 .trail_color
-                .unwrap_or_else(|| Rgb::new(0x2c, 0x58, 0x78).lerp(Rgb::new(0x5a, 0x30, 0x14), night_w));
+                .unwrap_or_else(|| Rgb::new(0x68, 0xb4, 0xe8).lerp(Rgb::new(0xc8, 0x74, 0x34), night_w));
             for (led, at) in self.key_trails.iter().enumerate() {
                 let Some(at) = at else { continue };
                 let age = now.saturating_duration_since(*at).as_secs_f32();

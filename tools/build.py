@@ -1096,6 +1096,8 @@ Product names belong to their owners; this project is not affiliated with them.
             evidence = f'<p class="use-evidence">{e(uses["evidence_title"])}: {" · ".join(links)}</p>' if links else ''
             use_cards.append(f'<div class="plate use">{art(u["art"])}<p class="use-mode">{e(uses["modes"][u["mode"]])}</p><h3>{e(u["title"])}</h3><p>{e(u["text"])}</p>{evidence}</div>')
         use_cards = "".join(use_cards)
+        eco = t["ecosystem"]
+        eco_cards = "".join(f'<div class="plate use">{art(item["art"])}<h3>{e(item["title"])}</h3><p>{e(item["text"])}</p></div>' for item in eco["item"])
         # A request passes through three hands: the agent, the card, the device.
         flow = '<i class="wire"></i>'.join(f'<span class="node">{art(name)}{e(text)}</span>' for name, text in zip(("agent", "card", "device"), s["flow"]))
         # The last sentence of the headline carries the promise, so it carries the colour.
@@ -1167,13 +1169,18 @@ Product names belong to their owners; this project is not affiliated with them.
 </section>
 
 <section class="sec" id="today">
-  <div class="sec-head"><p class="eyebrow">{e(demo["eyebrow"])}</p><h2>{e(demo["title"])}</h2><p class="lede">{e(demo["lede"])}</p></div>
+  <div class="sec-head"><p class="eyebrow">{e(demo["eyebrow"])}</p><h2>{e(demo["title"])}</h2><p class="lede">{inline_code(demo["lede"])}</p></div>
   <div class="plate stage">
     <div class="stage-top"><span class="legend">{legend}</span><button class="btn small" id="replay" type="button">{e(sec["replay"])}</button></div>
     {board_svg(c.card(demo["card"]), "replay", demo["slots"])}
     <p class="feed" id="feed" aria-live="polite">&nbsp;</p>
     <p class="caption">{e(demo["caption"])}</p>
   </div>
+</section>
+
+<section class="sec" id="ecosystem">
+  <div class="sec-head"><p class="eyebrow">{e(eco["eyebrow"])}</p><h2>{e(eco["title"])}</h2><p class="lede">{e(eco["lede"])}</p></div>
+  <div class="cards uses">{eco_cards}</div>
 </section>
 
 <section class="sec" id="devices">

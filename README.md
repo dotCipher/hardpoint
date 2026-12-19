@@ -27,9 +27,11 @@
 
 ## What it is
 
-Your agent already works in your files and your terminal. Hardpoint adds
-your devices: a checked card for each one says what it can read, what it may
-change, and what needs your yes first.
+**Open-source infrastructure (`Apache-2.0` daemon + `CC0` device catalog)** that gives your AI agents real hardware superpowers without five bloated vendor apps, wasted token loops, or annoying prompts.
+
+- **Zero prompts on safe work:** Everyday reads (`read`) and reversible tweaks (`reversible`) execute immediately in one MCP call with automatic undo. Hardpoint only interrupts you when a change could lock you out (`guarded`, auto-reverts unless kept) or cannot be undone (`gated`).
+- **Any addressable surface (no special keyboard required):** Follow parallel Claude Code, Codex, and OpenCode sessions on the built-in local **Web HUD** (`hardpoint ui`, desktop or phone), a control pad, an addressable keyboard, or headlessly in a terminal.
+- **Verified once, shared everywhere:** A CC0 device card records exact model identifiers, capabilities, risk floors, and honest OS verification so every coding agent stops guessing shell commands and failing on permissions.
 
 The name comes from engineering. A hardpoint is the reinforced, load-rated
 spot on a vehicle where equipment is allowed to attach. A device's card is

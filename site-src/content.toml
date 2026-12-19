@@ -8,8 +8,8 @@
 
 name = "Hardpoint"
 tagline = "Let your agent manage your devices. You stay in charge."
-eyebrow = "Open source · runs on your own computer"
-lede = "Your agent already works in your files and your terminal. Hardpoint adds your devices—displays, mice, laptops, storage, audio, keyboards, and smart-home bridges—with a checked card saying what it can read, what it may change, and what needs your yes first. No special keyboard required."
+eyebrow = "Open source (Apache-2.0 + CC0) · runs locally"
+lede = "Give Claude Code, Codex, OpenCode or any MCP agent real hardware superpowers—without five bloated vendor apps, wasted token loops, or annoying prompts. Safe reads and reversible tweaks run immediately with undo; Hardpoint only interrupts you when a change could actually lock you out or break something."
 cta = "Install with your agent"
 cta_second = "See the difference"
 
@@ -241,12 +241,32 @@ count = "in the catalog"
 # The moving keyboard. It replays what the named device card and example
 # setup do together; the build checks that both exist.
 [demo]
-eyebrow = "More than answers"
-title = "Your devices can reach you, too"
-lede = "A card works both ways. In this illustration each agent session gets a spare key. Its light asks for your attention; a press runs the action you configure."
+eyebrow = "One example surface"
+title = "Put agent status on any surface you have"
+lede = "Hardpoint is surface-agnostic: use the built-in local Web HUD (`hardpoint ui`) on your screen or phone, a control pad, or—as illustrated here—unused keys on an addressable keyboard."
 caption = "An interactive illustration drawn from a registry card and example configuration. You can click a lit key."
 loop_secs = 25
 pressed = "You pressed the key. Its configured action runs."
+
+[ecosystem]
+eyebrow = "Where it fits"
+title = "Open-source infrastructure, not another siloed app"
+lede = "Hardpoint is Apache-2.0 code over a CC0 community catalog. It composes with the tools you already run instead of competing with them."
+
+[[ecosystem.item]]
+art = "display"
+title = "vs GUI computer-use MCPs"
+text = "Pixel-clicking agents guess screen coordinates, cannot read hardware telemetry, and have no undo. Hardpoint exposes structured, verified capabilities with read-back and automatic rollback."
+
+[[ecosystem.item]]
+art = "control-surface"
+title = "vs Paid agent-status keypads"
+text = "Paid status plugins only light up buttons on one vendor's pad. Hardpoint is open-source, runs on any addressable surface (built-in Web HUD, phone, keyboard, or control pad), and gives your agent safe hardware control too."
+
+[[ecosystem.item]]
+art = "hub"
+title = "vs Vendor suites & Home Assistant"
+text = "Keep BetterDisplay, Solaar, or Home Assistant where you like them. Hardpoint sits on top as one shared MCP gatekeeper with CC0 verified cards so every agent inherits working routes instead of guessing."
 
 [[demo.step]]
 at = 0.8
@@ -305,6 +325,10 @@ questions_title = "Fair things to ask"
 start_title = "Run it"
 start_lede = "It builds with Rust and needs no account. The first command works with no supported hardware attached."
 replay = "Replay"
+
+[[question]]
+ask = "Will this add annoying approval prompts to everything?"
+answer = "No. Everyday reads (`read`) run immediately with zero prompts, and reversible changes (`reversible`) apply immediately with automatic undo. Hardpoint only interrupts you when an ability could genuinely disrupt your work (`guarded`, which auto-reverts unless kept) or cannot be undone (`gated`, such as firmware updates or cutting power)."
 
 [[question]]
 ask = "Do I need a programmable keyboard?"

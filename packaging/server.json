@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.dotcipher/hardpoint",
+  "description": "Open device-card registry (CC0) and local MCP hardware gatekeeper (Apache-2.0) with read, reversible, guarded (auto-revert), and gated (human-approval) labels plus a built-in local Web HUD.",
+  "repository": {
+    "url": "https://github.com/dotCipher/hardpoint",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "websiteUrl": "https://dotcipher.github.io/hardpoint/",
+  "packages": [
+    {
+      "registryType": "github-release",
+      "identifier": "dotCipher/hardpoint",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeHint": "hardpoint",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

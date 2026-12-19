@@ -121,6 +121,10 @@ page, press Copy, and paste the prompt into Claude Code, Codex or OpenCode.
 It checks what is needed, builds Hardpoint from source, connects itself to
 it, and asks you before each choice that is yours.
 
+**Prebuilt releases:** download a checksummed macOS or Linux archive from [GitHub Releases](https://github.com/dotCipher/hardpoint/releases) (no Rust toolchain required), or use the Homebrew formula template in `packaging/homebrew/hardpoint.rb`.
+
+**Open the local Web HUD:** run `hardpoint ui --open` after starting the daemon for a browser-based agent attention queue, device readiness view, and human-only Keep/Approve/Decline controls.
+
 **By hand:**
 
 ```sh

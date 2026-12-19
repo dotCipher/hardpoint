@@ -25,6 +25,7 @@ Rules for this install:
    - Any other agent: add a local (stdio) MCP server with that command. If a command above is refused, check that tool's own help rather than guessing.
 9. To update later: `hardpoint update` brings the cards up to date and says whether the program has a newer version. Ask me before running `hardpoint update --program`, which rebuilds the program from source; then run `hardpoint service restart`.
 10. Run `hardpoint doctor` again. Finish by telling me: what was installed and where (including helper packages); what still needs a person; whether it starts at login; whether the cards update themselves; how to remove Hardpoint (`hardpoint service uninstall`, then delete `~/.local/bin/hardpoint`, `~/.local/share/hardpoint` and `~/.config/hardpoint`); and that keeping or approving a change is mine to do, on an approved physical key or with `hardpoint keep` and `hardpoint approve`. Helpers remain managed by their package manager; do not remove a package another app might use.
-11. Offer two optional next steps and stop until I choose:
+11. Offer three optional next steps and stop until I choose:
+    - **Open the local Web HUD:** run `hardpoint ui --open` to see my live agent attention queue, attached device readiness, and human Keep/Approve buttons in any browser (no special keyboard required).
     - **Personalize my setup:** tailor `~/.config/hardpoint/` (single file or modular `conf.d/`) and agent hooks (`examples/hooks/`) to how I use this computer.
     - **Contribute missing device cards:** if `hardpoint inventory` found any uncatalogued devices on this machine, offer to run Hardpoint's privacy-safe card discovery (`python3 tools/observe.py`) and open a pull request back to {repo} with my review and approval.

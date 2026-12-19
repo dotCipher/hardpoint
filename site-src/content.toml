@@ -176,7 +176,7 @@ eyebrow = "Put it to work"
 title = "More useful than another settings menu"
 lede = "Playbooks, watch configurations and workflow ideas—not preinstalled automations. Registry links show the related abilities; verify the route, permissions and operation before using one."
 evidence_title = "Related registry abilities"
-personalize_link = "Personalize for your desk"
+personalize_link = "Personalize your setup"
 
 [uses.modes]
 agent = "Agent playbook"
@@ -217,7 +217,7 @@ art = "lighting"
 title = "Explain the missing connection"
 mode = "idea"
 requires = ["identity.firmware"]
-text = "When a desk device disappears, trace which workflows depended on its connection instead of flooding you with unrelated warnings. This needs connection/topology integration; model or firmware readings alone cannot diagnose a cable or prove the dependency."
+text = "When an attached device disappears, trace which workflows depended on its connection instead of flooding you with unrelated warnings. This needs connection/topology integration; model or firmware readings alone cannot diagnose a cable or prove the dependency."
 
 [[uses.item]]
 art = "lock"
@@ -441,7 +441,7 @@ hand_title = "Or by hand"
 release_title = "Prebuilt binaries"
 release_text = "Prefer not to install Rust? Grab a checksummed macOS or Linux archive from GitHub Releases and verify it against `SHA256SUMS.txt`."
 release_link = "View GitHub Releases"
-next_title = "Next: personalize for your desk"
+next_title = "Next: personalize your setup"
 next_text = "Hardpoint's defaults ship empty so no one else's keymap or workflow is baked in. Once installed, let your coding agent inspect your attached devices, terminal, and any addressable surface to tailor `~/.config/hardpoint/config.toml`."
 next_link = "Personalize my setup"
 
@@ -483,7 +483,7 @@ run = "claude mcp add --scope user hardpoint -- \"$HOME/.local/bin/hardpoint\" m
 say = "Later: bring the cards up to date"
 run = "hardpoint update"
 
-# The page with the prompt that tailors ~/.config/hardpoint/config.toml for one person's desk.
+# The page with the prompt that tailors ~/.config/hardpoint/config.toml for one machine or environment.
 [personalize]
 title = "Personalize my setup"
 lede = "Hardpoint ships generic defaults on purpose. Paste one prompt into your coding agent so it inspects your devices, terminal, and any addressable surface and writes a modular config tailored to you—without changing Hardpoint itself."

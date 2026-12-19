@@ -1,6 +1,6 @@
 //! Built-in zero-dependency local Web HUD (`hardpoint ui`).
 //!
-//! Serves "The Desk Plate" cockpit on loopback (`127.0.0.1:4731` by default):
+//! Serves the local Web HUD cockpit on loopback (`127.0.0.1:4731` by default):
 //! - A calm, thin attention strip for active coding agents (only expanding for
 //!   sessions that actually need you or finished)
 //! - Tactile hardware instrument tiles built dynamically from matched cards,
@@ -49,7 +49,7 @@ pub fn serve(bind: &str, open_browser: bool) -> Result<()> {
     let url = format!("http://{addr}");
     let token = Arc::new(generate_token());
     let sock = Arc::new(config::socket_path());
-    println!("Hardpoint Desk Plate listening at {url}");
+    println!("Hardpoint Web HUD listening at {url}");
     if !addr.ip().is_loopback() {
         eprintln!("warning: bound to non-loopback address {addr}; anyone who can reach it can trigger cockpit actions");
     }

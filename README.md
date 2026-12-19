@@ -30,7 +30,7 @@
 **Open-source infrastructure (`Apache-2.0` daemon + `CC0` device catalog)** that sits **directly between device firmware / hardware protocols** (raw-HID, HID++, DDC/CI, SMART, OS telemetry) **and your coding agent**—working across any harness (live auto-detection for OpenCode, drop-in hooks for Claude Code & Codex, and one-line `hardpoint emit` + stdio MCP for any other agent).
 
 - **Zero prompts on safe work:** Everyday reads (`read`) and reversible tweaks (`reversible`) execute immediately in one MCP call with automatic undo. Hardpoint only interrupts you when a change could lock you out (`guarded`, auto-reverts unless kept) or cannot be undone (`gated`).
-- **Any addressable surface (no special keyboard required):** Use the built-in **Desk Plate Web HUD** (`hardpoint ui` — live hardware controls, readings, and a calm agent attention rail in any browser or phone), a control pad, an addressable keyboard, or headlessly in a terminal.
+- **Any addressable surface (no special keyboard required):** Use the built-in **Local Web HUD** (`hardpoint ui` — live hardware controls, readings, and a calm agent attention rail in any browser or phone), a control pad, an addressable keyboard, or headlessly in a terminal.
 - **Verified once, shared everywhere:** A CC0 device card records exact model identifiers, capabilities, risk floors, and honest OS verification so every coding agent stops guessing shell commands and failing on permissions.
 
 The name comes from engineering. A hardpoint is the reinforced, load-rated

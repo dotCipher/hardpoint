@@ -94,9 +94,9 @@ body{margin:0;min-height:100vh;color:var(--text);font:14px/1.45 var(--sans);
 
 /* Live metrics row */
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(82px,1fr));gap:8px}
-.metric{padding:8px 10px;border-radius:10px;background:var(--well);border:1px solid var(--line)}
+.metric{padding:8px 10px;border-radius:10px;background:var(--well);border:1px solid var(--line);min-width:0}
 .metric label{display:block;font-size:.69rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:2px}
-.metric strong{font-size:1.02rem;font-weight:650;font-variant-numeric:tabular-nums}
+.metric strong{display:block;font-size:1.0rem;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .metric strong.ok{color:var(--read)}
 .metric strong.warn{color:var(--guarded)}
 .metric strong.dim{color:var(--dim);font-weight:500;font-size:.86rem}
@@ -226,26 +226,24 @@ details.inspect summary:hover{color:var(--text)}
   };
 
   async function hydrateReadings(devs){
-    const tasks = [];
-    for (const d of devs) {
+    // Query devices in parallel, but serialize abilities per device so shared
+    // HID++/DDC channels never collide on concurrent packets.
+    await Promise.allSettled(devs.map(async d => {
       for (const a of (d.abilities || [])) {
         if (!READ_PRIORITY.includes(a.id)) continue;
         if (!(a.readiness && a.readiness.readable)) continue;
-        tasks.push((async () => {
-          const key = d.id + "|" + a.id;
-          try {
-            const res = await post("/api/read", { device: d.id, capability: a.id });
-            readings[key] = res.ok
-              ? { ok: true, value: res.result?.value }
-              : { ok: false, error: res.error || "unavailable" };
-          } catch {
-            readings[key] = { ok: false, error: "offline" };
-          }
-        })());
+        const key = d.id + "|" + a.id;
+        try {
+          const res = await post("/api/read", { device: d.id, capability: a.id });
+          readings[key] = res.ok
+            ? { ok: true, value: res.result?.value }
+            : { ok: false, error: res.error || "unavailable" };
+        } catch {
+          readings[key] = { ok: false, error: "offline" };
+        }
       }
-    }
-    await Promise.allSettled(tasks);
-    renderDeck(devs, lastStatus);
+      renderDeck(devs, lastStatus);
+    }));
   }
 
   let lastDevices = [], lastStatus = {};

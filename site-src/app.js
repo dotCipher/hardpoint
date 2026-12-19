@@ -218,7 +218,9 @@
     var pillBox = el("scene-pills");
     var pills = Array.prototype.slice.call(pillBox.querySelectorAll(".pill"));
     var pictures = Array.prototype.slice.call(stage.querySelectorAll(".drawing-wrap"));
-    var askEl = el("scene-ask"), verdict = el("scene-verdict"), chipEl = el("scene-chip");
+    var askEl = el("scene-ask"), mcpEl = el("scene-mcp"), callEl = el("scene-call");
+    var cardEl = el("scene-card"), adapterEl = el("scene-adapter"), linkEl = el("scene-link");
+    var verdict = el("scene-verdict"), chipEl = el("scene-chip");
     var readout = el("scene-readout"), confirm = el("scene-confirm"), statusEl = el("scene-status");
     var dotsEl = el("scene-dots"), toggle = el("scene-toggle");
     var words = scenes.words;
@@ -257,7 +259,9 @@
     var caps = [];
     scenes.devices.forEach(function (device) { caps = caps.concat(device.caps); });
     var askLive = reserve(askEl, caps.map(function (cap) { return cap.ask; }));
+    var callLive = callEl ? reserve(callEl, caps.map(function (cap) { return cap.call; })) : null;
     var doesLive = reserve(el("scene-does"), caps.map(function (cap) { return cap.does; }));
+    readout.textContent = "";
     readout.classList.add("stack");
     var had = {};
     caps.forEach(function (cap) {
@@ -335,10 +339,20 @@
       var lamp = lampOf(); if (lamp) { lamp.style.fill = ""; }
       stage.style.setProperty("--c", "var(--" + cap.risk + ")");
       if (ring) { ring.style.stroke = "var(--" + cap.risk + ")"; }
+      if (cardEl) { cardEl.textContent = cap.card_name; }
+      if (adapterEl) { adapterEl.textContent = "via " + cap.adapter; }
+      if (linkEl) { linkEl.href = cap.href; }
       reached(0);
       dotsEl.textContent = "";
-      device.caps.forEach(function (_, n) { dotsEl.appendChild(make("i", n === ci ? "on" : "")); });
-      [verdict, readout, statusEl].forEach(function (node) { node.classList.remove("show"); });
+      device.caps.forEach(function (item, n) {
+        var dot = make("button", n === ci ? "on" : "");
+        dot.type = "button";
+        dot.setAttribute("aria-label", item.ask);
+        dot.title = item.ask;
+        dot.addEventListener("click", function () { ci = n; play(); });
+        dotsEl.appendChild(dot);
+      });
+      [mcpEl, verdict, readout, statusEl].forEach(function (node) { if (node) { node.classList.remove("show"); } });
       confirm.classList.remove("on", "show", "counting");
       askEl.classList.remove("done");
       askLive.textContent = "";
@@ -346,12 +360,14 @@
       (function type() {
         if (typed < cap.ask.length && !still) {
           askLive.textContent = cap.ask.slice(0, ++typed);
-          queue.push(setTimeout(type, 20));
+          queue.push(setTimeout(type, 14));
           return;
         }
         askLive.textContent = cap.ask;
         askEl.classList.add("done");
-        wait(350, function () {
+        wait(180, function () {
+          if (callLive) { callLive.textContent = cap.call; }
+          if (mcpEl) { mcpEl.classList.add("show"); }
           chipEl.textContent = cap.risk;
           doesLive.textContent = cap.does;
           statusEl.textContent = cap.status;
@@ -359,7 +375,7 @@
           verdict.classList.add("show");
           reached(1);
           pictures[di].classList.add("asking");
-          wait(900, function () { result(cap); });
+          wait(550, function () { result(cap); });
         });
       })();
     }

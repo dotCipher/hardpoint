@@ -1002,12 +1002,26 @@ Product names belong to their owners; this project is not affiliated with them.
                 if not word.get("ask") or cap["id"] in scene["ids"]:
                     continue
                 scene["ids"].add(cap["id"])
+                status = self.c.best_status(cap)
+                call = (f'read("{card["device"]["id"]}", "{cap["id"]}")'
+                        if cap["risk"] == "read"
+                        else f'propose("{card["device"]["id"]}", "{cap["id"]}", "{word["example"]}")')
                 scene["caps"].append({
+                    "id": cap["id"], "card": card["device"]["id"], "card_name": naming.full_name(card["device"]),
+                    "adapter": cap["adapter"], "href": f'devices/{slug(card)}.html#cap-{cap["id"]}', "call": call,
                     "ask": word["ask"], "risk": cap["risk"], "does": self.risk[cap["risk"]]["does"],
                     "show": how_to_show(word), "after": word["example"], "before": word.get("example_before", ""),
-                    "swatch": word.get("swatch", ""), "harm": word.get("harm", ""), "status": self.c.best_status(cap),
+                    "swatch": word.get("swatch", ""), "harm": word.get("harm", ""), "status": status,
+                    "_order": (self.c.rank("statuses", status), 0 if cap["risk"] != "read" else 1, word["kind"] != "control"),
                 })
-        devices = [{k: v for k, v in scene.items() if k != "ids"} for scene in kinds.values() if scene["caps"]]
+        devices = []
+        for scene in kinds.values():
+            if not scene["caps"]:
+                continue
+            scene["caps"].sort(key=lambda item: item["_order"])
+            for item in scene["caps"]:
+                item.pop("_order", None)
+            devices.append({k: v for k, v in scene.items() if k != "ids"})
         s = self.t["scenes"]
         words = ("pause", "play", "kept", "undone", "waiting", "keep", "undo", "asking", "approve", "decline", "done", "declined")
         return {"devices": devices, "words": {k: s[k] for k in words}}
@@ -1059,7 +1073,7 @@ Product names belong to their owners; this project is not affiliated with them.
         scenes, whys = self.scene_data(), self.why_data()
         caps = [cap for card in c.cards for cap in card["capability"]]
         pills = "".join(f'<button class="pill" type="button" role="tab" aria-selected="false">{e(d["name"])}</button>' for d in scenes["devices"])
-        drawings = "".join(f'<div class="drawing-wrap" hidden>{drawing(c.card(d["card"]), d["name"], self.category(c.card(d["card"])))}</div>' for d in scenes["devices"])
+        drawings = "".join(f'<div class="drawing-wrap"{"" if i == 0 else " hidden"}>{drawing(c.card(d["card"]), d["name"], self.category(c.card(d["card"])))}</div>' for i, d in enumerate(scenes["devices"]))
         label_cards = "".join(
             f'<div class="plate label" style="--c:var(--{risk})"><span class="swatchbar"></span><h3>{e(risk)}</h3>'
             f'<p class="does">{e(term["does"])}</p><p class="tally"><a href="devices.html?label={e(risk)}"><b>{sum(1 for cap in caps if cap["risk"] == risk)}</b> {e(labels["count"])}</a></p></div>'
@@ -1091,6 +1105,9 @@ Product names belong to their owners; this project is not affiliated with them.
                + "".join(f"<i>{e(agent)}</i>" for agent in t["byo"]["agents"]) + "</p>")
         legend = "".join(f'<span><i style="background:var(--{k})"></i>{e(v)}</span>'
                          for k, v in (("reversible", "working"), ("guarded", "needs you"), ("read", "done"), ("gated", "problem")))
+        first_cap = scenes["devices"][0]["caps"][0]
+        first_readout = (f'{first_cap["before"]} → {first_cap["after"]}'
+                         if first_cap["before"] and first_cap["before"] != first_cap["after"] else first_cap["after"])
         body = f"""
 <div class="wrap">
 <div class="hero">
@@ -1101,22 +1118,26 @@ Product names belong to their owners; this project is not affiliated with them.
     <div class="cta"><a class="btn primary" href="install.html">{e(t["cta"])}</a><a class="btn" href="#why">{e(t["cta_second"])}</a></div>
     {byo}
   </div>
-  <div class="plate stage scenes" id="scenes">
+  <div class="plate stage scenes" id="scenes" style="--c:var(--{e(first_cap['risk'])})">
     <div class="stage-top"><h3>{e(s["title"])}</h3>
       <button class="btn small fixed" id="scene-toggle" type="button">{e(s["pause"])}</button>
       <button class="btn small" id="scene-next" type="button">{e(s["next"])}</button></div>
     <div class="pills scroll" role="tablist" id="scene-pills">{pills}</div>
     <div class="flow" aria-hidden="true">{flow}</div>
-    <div class="drawings">{drawings}</div>
+    <div class="drawings">
+      <div class="scene-meta"><span class="scene-badge" id="scene-card">{e(first_cap["card_name"])}</span><span class="scene-badge mono" id="scene-adapter">via {e(first_cap["adapter"])}</span></div>
+      {drawings}
+    </div>
     <div class="talk" aria-live="polite">
-      <p class="bubble" id="scene-ask">&nbsp;</p>
-      <p class="verdict" id="scene-verdict"><span class="chip fixed" id="scene-chip"></span><span id="scene-does"></span></p>
-      <p class="readout" id="scene-readout"></p>
+      <p class="bubble done" id="scene-ask">{e(first_cap["ask"])}</p>
+      <p class="mcp-trace mono show" id="scene-mcp"><span class="mcp-tag">mcp</span><span id="scene-call">{e(first_cap["call"])}</span></p>
+      <p class="verdict show" id="scene-verdict"><span class="chip fixed" id="scene-chip">{e(first_cap["risk"])}</span><span id="scene-does">{e(first_cap["does"])}</span></p>
+      <p class="readout show" id="scene-readout">{e(first_readout)}</p>
       <p class="confirm" id="scene-confirm"><span id="scene-question">{e(s["waiting"])}</span><span class="barbox"><span class="fill"></span></span>
         <span class="choices"><button class="btn small" id="scene-keep" type="button">{e(s["keep"])}</button>
         <button class="btn small" id="scene-undo" type="button">{e(s["undo"])}</button></span></p>
     </div>
-    <p class="scene-foot"><span class="check" id="scene-status">&nbsp;</span><span class="dots" id="scene-dots"></span></p>
+    <p class="scene-foot"><span class="check show {e(first_cap['status'])}" id="scene-status">{e(first_cap["status"])}</span><span class="dots" id="scene-dots"></span><a class="scene-link" id="scene-link" href="{e(first_cap['href'])}">Inspect card →</a></p>
     <p class="caption">{e(s["caption"])}</p>
   </div>
 </div>

@@ -307,6 +307,10 @@ start_lede = "It builds with Rust and needs no account. The first command works 
 replay = "Replay"
 
 [[question]]
+ask = "Do I need a programmable keyboard?"
+answer = "No. Hardpoint runs headlessly for displays, mice, laptops, storage, audio, watches, rules and MCP without any special keyboard attached, and attaches automatically if a supported keyboard or control surface connects later. Physical keys are an optional surface—you can always keep, approve or decline changes from a terminal."
+
+[[question]]
 ask = "Does this let an agent control my computer?"
 answer = "Yes. That is what it is for: the computer itself and what is attached to it, such as the battery, the screen, the keyboard, the mouse and your drives. What changes is how. Your agent does not make up commands; it works from each device's card, where every ability has a label. Reading is always allowed. Small changes can be put back at once. Changes that could get in your way go back unless you keep them. Changes that cannot be undone, such as a firmware update, wait for your yes."
 
@@ -410,8 +414,11 @@ copied = "Copied"
 does_title = "What it puts on your computer"
 updates_title = "How it stays current"
 hand_title = "Or by hand"
+release_title = "Prebuilt binaries"
+release_text = "Prefer not to install Rust? Grab a checksummed macOS or Linux archive from GitHub Releases and verify it against `SHA256SUMS.txt`."
+release_link = "View GitHub Releases"
 next_title = "Next: personalize for your desk"
-next_text = "Hardpoint's defaults ship empty so no one else's keymap or workflow is baked in. Once installed, let your coding agent inspect your attached devices, terminal, and keyboard usage to tailor ~/.config/hardpoint/config.toml."
+next_text = "Hardpoint's defaults ship empty so no one else's keymap or workflow is baked in. Once installed, let your coding agent inspect your attached devices, terminal, and any addressable surface to tailor `~/.config/hardpoint/config.toml`."
 next_link = "Personalize my setup"
 
 [[install.does]]
@@ -455,9 +462,9 @@ run = "hardpoint update"
 # The page with the prompt that tailors ~/.config/hardpoint/config.toml for one person's desk.
 [personalize]
 title = "Personalize my setup"
-lede = "Hardpoint ships generic defaults on purpose. Paste one prompt into your coding agent so it inspects your devices, terminal, and keyboard usage and writes a config tailored to you—without changing Hardpoint itself."
+lede = "Hardpoint ships generic defaults on purpose. Paste one prompt into your coding agent so it inspects your devices, terminal, and any addressable surface and writes a modular config tailored to you—without changing Hardpoint itself."
 ai_title = "Paste this into your coding agent"
-ai_lede = "Works with any coding agent that can run commands and edit local files. It reads your setup first, proposes a plan, and asks before writing ~/.config/hardpoint/config.toml."
+ai_lede = "Works with any coding agent that can run commands and edit local files. It reads your setup first, proposes a plan, and asks before writing `~/.config/hardpoint/config.toml`."
 copy = "Copy"
 copied = "Copied"
 keeps_title = "What stays in your own config (never baked into Hardpoint)"

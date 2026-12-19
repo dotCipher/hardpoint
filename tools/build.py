@@ -1205,6 +1205,7 @@ Product names belong to their owners; this project is not affiliated with them.
 <div class="plate pad">{listed(a["updates"])}</div>
 <h2 class="small">{e(a["hand_title"])}</h2>
 <div class="plate pad">{self.steps(a["step"])}</div>
+{f'<h2 class="small">{e(a["release_title"])}</h2><p class="lede">{inline_code(a["release_text"])}</p><p class="after"><a class="btn" href="{e(self.repo)}/releases/latest">{e(a["release_link"])}</a></p>' if self.repo else ''}
 <h2 class="small">{e(a["next_title"])}</h2>
 <p class="lede">{inline_code(a["next_text"])}</p>
 <p class="after"><a class="btn primary" href="personalize.html">{e(a["next_link"])}</a></p></div>"""

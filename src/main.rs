@@ -7,6 +7,7 @@ mod discover;
 mod engine;
 mod gate;
 mod hidpp;
+mod hud;
 mod mcp;
 mod model;
 mod source;
@@ -168,6 +169,15 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Serve the local Web HUD cockpit (agent queue, device readiness, and human approvals).
+    Ui {
+        /// Local address to bind (loopback by default).
+        #[arg(long, default_value = "127.0.0.1:4731")]
+        bind: String,
+        /// Open the cockpit in your default browser immediately.
+        #[arg(long)]
+        open: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -212,6 +222,7 @@ fn main() -> Result<()> {
         Command::Approve { change } => by_a_person(Request::Approve { change }),
         Command::Heatmap { days, layout, json, light, secs } => heatmap(&catalog()?, days, layout.as_deref(), json, light, secs),
         Command::Preflight { json } => preflight(json),
+        Command::Ui { bind, open } => hud::serve(&bind, open),
     }
 }
 
@@ -1106,6 +1117,12 @@ fn run(catalog: &Catalog, config_path: Option<PathBuf>, backend: Option<Backend>
                 }
                 BusEvent::Press(key) => {
                     if let Some(action) = engine.press(key, now) {
+                        dirty = true;
+                        run_action(action);
+                    }
+                }
+                BusEvent::Focus { source, session } => {
+                    if let Some(action) = engine.focus_session(&source, &session, now) {
                         dirty = true;
                         run_action(action);
                     }

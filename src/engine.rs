@@ -579,6 +579,37 @@ impl Engine {
         }
     }
 
+    /// Focus a tracked session directly by `(source, session)` from any
+    /// addressable UI surface (Web HUD, CLI, control pad), even when running
+    /// headlessly without a keyboard.
+    pub fn focus_session(&mut self, source: &str, session: &str, now: Instant) -> Option<Action> {
+        let s = self.sessions.iter().find(|x| x.source == source && x.id == session)?.clone();
+        let state = if s.is_alert() {
+            Some("alert".to_string())
+        } else {
+            serde_json::to_value(s.state).ok().and_then(|v| v.as_str().map(str::to_string))
+        };
+        if !s.is_alert() && matches!(s.state, AgentState::Done | AgentState::Failed) {
+            if let Some(live) = self.sessions.iter_mut().find(|x| x.source == s.source && x.id == s.id) {
+                live.state = AgentState::Idle;
+                live.changed = now;
+            }
+            self.reassign();
+        }
+        let command = self.cfg.actions.agent_press.clone();
+        (!command.is_empty()).then(|| Action {
+            command,
+            env: vec![
+                ("HARDPOINT_KEY".into(), "ui".into()),
+                ("HARDPOINT_SOURCE".into(), s.source),
+                ("HARDPOINT_SESSION".into(), s.id),
+                ("HARDPOINT_TITLE".into(), s.title.unwrap_or_default()),
+                ("HARDPOINT_DIRECTORY".into(), s.directory.unwrap_or_default()),
+                ("HARDPOINT_STATE".into(), state.unwrap_or_default()),
+            ],
+        })
+    }
+
     pub fn snapshot(&self) -> serde_json::Value {
         let slots: Vec<_> = self
             .cfg
@@ -598,9 +629,32 @@ impl Engine {
                 })
             })
             .collect();
+        let promote_done = self.cfg.lighting.promote_done;
+        let mut active_sessions: Vec<&Session> = self.sessions.iter().filter(|s| s.state != AgentState::Idle).collect();
+        active_sessions.sort_by(|a, b| b.priority(promote_done).cmp(&a.priority(promote_done)).then(a.changed.cmp(&b.changed)));
+        let session_list: Vec<_> = active_sessions
+            .into_iter()
+            .map(|s| {
+                let slot_key = self
+                    .assigned
+                    .iter()
+                    .enumerate()
+                    .find(|(_, assigned)| assigned.as_ref().is_some_and(|k| k.0 == s.source && k.1 == s.id))
+                    .and_then(|(i, _)| self.cfg.slots.get(i).map(|sl| sl.key));
+                json!({
+                    "source": s.source,
+                    "session": s.id,
+                    "state": if s.is_alert() { json!("alert") } else { json!(s.state) },
+                    "is_alert": s.is_alert(),
+                    "title": s.title,
+                    "directory": s.directory,
+                    "slot_key": slot_key,
+                })
+            })
+            .collect();
         let active = self.sessions.iter().filter(|s| !s.is_alert() && s.state != AgentState::Idle).count();
         let alerts = self.sessions.iter().filter(|s| s.is_alert() && s.state != AgentState::Idle).count();
-        json!({ "sessions": self.sessions.len(), "active": active, "alerts": alerts, "slots": slots })
+        json!({ "sessions": self.sessions.len(), "active": active, "alerts": alerts, "slots": slots, "session_list": session_list })
     }
 }
 

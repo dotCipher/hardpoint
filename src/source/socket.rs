@@ -57,6 +57,7 @@ fn handle(stream: UnixStream, bus: Sender<BusEvent>, snapshot: Snapshot) {
                     Request::Agent(update) => BusEvent::Agent(update),
                     Request::Gone { source, session } => BusEvent::Gone { source, session },
                     Request::Press { key } => BusEvent::Press(key),
+                    Request::Focus { source, session } => BusEvent::Focus { source, session },
                     Request::Status => unreachable!(),
                     request => {
                         // The gatekeeper answers from the main loop, which owns the device.

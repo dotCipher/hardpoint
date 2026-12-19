@@ -91,6 +91,8 @@ pub enum BusEvent {
     Gone { source: String, session: String },
     /// A key press injected over the socket, by vendor key index.
     Press(u8),
+    /// Focus a tracked session from a non-keyboard surface (e.g. local Web HUD).
+    Focus { source: String, session: String },
     Source { name: String, ok: bool, message: String },
     /// The catalog on disk was replaced by an update.
     CatalogChanged,
@@ -105,6 +107,7 @@ pub enum Request {
     Agent(AgentUpdate),
     Gone { source: String, session: String },
     Press { key: u8 },
+    Focus { source: String, session: String },
     Status,
     // The gatekeeper. An agent may list, read, propose, undo and look at the
     // journal. Keeping, approving and declining are a person's to do.

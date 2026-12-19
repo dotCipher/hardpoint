@@ -8,8 +8,8 @@
 
 name = "Hardpoint"
 tagline = "Let your agent manage your devices. You stay in charge."
-eyebrow = "Open source (Apache-2.0 + CC0) · runs locally"
-lede = "Give Claude Code, Codex, OpenCode or any MCP agent real hardware superpowers—without five bloated vendor apps, wasted token loops, or annoying prompts. Safe reads and reversible tweaks run immediately with undo; Hardpoint only interrupts you when a change could actually lock you out or break something."
+eyebrow = "Open source (Apache-2.0 + CC0) · sits between device firmware and your agent"
+lede = "Hardpoint sits directly between hardware protocols (HID++, raw-HID, DDC/CI, SMART, OS telemetry) and any coding-agent harness—OpenCode live, Claude Code & Codex via hooks, or any MCP client. Safe reads and reversible tweaks run immediately with undo; Hardpoint only interrupts you when a change could lock you out or break something."
 cta = "Install with your agent"
 cta_second = "See the difference"
 

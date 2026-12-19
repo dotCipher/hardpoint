@@ -1,10 +1,11 @@
 //! Built-in zero-dependency local Web HUD (`hardpoint ui`).
 //!
-//! Serves a lightweight cockpit on loopback (`127.0.0.1:4731` by default) so
-//! anyone can monitor parallel agent sessions, view attached device readiness,
-//! click to focus sessions, and perform human-only Keep / Approve / Decline /
-//! Undo actions from any desktop browser or phone—no programmable keyboard
-//! required.
+//! Serves "The Desk Plate" cockpit on loopback (`127.0.0.1:4731` by default):
+//! - A calm, thin attention strip for active coding agents (only expanding for
+//!   sessions that actually need you or finished)
+//! - Tactile hardware instrument tiles built dynamically from matched cards,
+//!   with live readings, safe controls, and one-click undo
+//! - Human-only Keep / Approve / Decline controls for guarded and gated actions
 //!
 //! Security:
 //! - Binds to `127.0.0.1` by default (never exposed on LAN unless explicitly asked).
@@ -30,7 +31,6 @@ fn generate_token() -> String {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let pid = std::process::id() as u128;
     let addr = (&nanos as *const u128) as usize as u128;
-    // Mix process-unique entropy with OS randomness when available.
     let mut extra = [0u8; 16];
     if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
         let _ = f.read_exact(&mut extra);
@@ -49,7 +49,7 @@ pub fn serve(bind: &str, open_browser: bool) -> Result<()> {
     let url = format!("http://{addr}");
     let token = Arc::new(generate_token());
     let sock = Arc::new(config::socket_path());
-    println!("Hardpoint Web HUD listening at {url}");
+    println!("Hardpoint Desk Plate listening at {url}");
     if !addr.ip().is_loopback() {
         eprintln!("warning: bound to non-loopback address {addr}; anyone who can reach it can trigger cockpit actions");
     }
@@ -73,7 +73,7 @@ fn open_url(url: &str) {
 }
 
 fn handle_http(mut stream: TcpStream, token: &str, sock: &PathBuf) -> Result<()> {
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut first = String::new();
     if reader.read_line(&mut first)? == 0 {
@@ -136,6 +136,22 @@ fn dispatch(
         }
         let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
         let req = match path {
+            "/api/read" => {
+                let device = parsed["device"].as_str().unwrap_or("").to_string();
+                let capability = parsed["capability"].as_str().unwrap_or("").to_string();
+                if device.is_empty() || capability.is_empty() {
+                    return ("400 Bad Request", "application/json", json!({ "ok": false, "error": "device and capability are required" }).to_string().into_bytes());
+                }
+                Request::Read { device, capability }
+            }
+            "/api/propose" => {
+                let device = parsed["device"].as_str().unwrap_or("").to_string();
+                let capability = parsed["capability"].as_str().unwrap_or("").to_string();
+                if device.is_empty() || capability.is_empty() {
+                    return ("400 Bad Request", "application/json", json!({ "ok": false, "error": "device and capability are required" }).to_string().into_bytes());
+                }
+                Request::Propose { device, capability, value: parsed["value"].clone() }
+            }
             "/api/focus" => {
                 let source = parsed["source"].as_str().unwrap_or("").to_string();
                 let session = parsed["session"].as_str().unwrap_or("").to_string();
@@ -177,7 +193,7 @@ mod tests {
         assert_eq!(status, "200 OK");
         assert!(ct.starts_with("text/html"));
         let html = String::from_utf8(body).unwrap();
-        assert!(html.contains("Hardpoint Cockpit"));
+        assert!(html.contains("Hardpoint"));
         assert!(html.contains("tok123"));
 
         let (status, _, _) = dispatch("POST", "/api/reload", &empty, b"{}", "tok123", &sock);
@@ -186,6 +202,8 @@ mod tests {
         let mut good = BTreeMap::new();
         good.insert("x-hardpoint-token".into(), "tok123".into());
         let (status, _, _) = dispatch("POST", "/api/gate", &good, br#"{"action":"bogus","change":1}"#, "tok123", &sock);
+        assert_eq!(status, "400 Bad Request");
+        let (status, _, _) = dispatch("POST", "/api/propose", &good, br#"{"device":"","capability":""}"#, "tok123", &sock);
         assert_eq!(status, "400 Bad Request");
     }
 }
